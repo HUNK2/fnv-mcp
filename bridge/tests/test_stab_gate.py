@@ -56,6 +56,9 @@ MUTATING_CASES = {
     ('fnv_window', 'unpause'): {'action': 'unpause'},
     ('fnv_window', 'background'): {'action': 'background'},       # loads the bundled nopause module (gaps 7)
     ('fnv_window', 'foreground'): {'action': 'foreground'},
+    ('fnv_window', 'border'): {'action': 'border'},               # loads the bundled window module (2026-11-28)
+    ('fnv_window', 'borderless'): {'action': 'borderless'},
+    ('fnv_window', 'hotkey'): {'action': 'hotkey', 'hotkey': 'ctrl+f11'},
     ('fnv_snapshot', '*'): {'name': 'x', 'items': [{'console': 'player.kill'}]},
     ('fnv_systems', 'formula'): {'action': 'formula', 'name': 'x'},
     ('fnv_systems', 'sweep'): {'action': 'sweep', 'name': 'x'},

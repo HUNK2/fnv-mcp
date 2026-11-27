@@ -179,7 +179,7 @@ Example:
 
 **Kind:** control · **Toolset:** game
 
-The game window and the mouse: release_mouse frees the cursor while the game runs (DirectInput background mode); capture_mouse undoes it; unpause closes the pause menu (it opens on focus loss); background: focus loss no longer opens it (until foreground or the game ends). persist=true writes bBackground Mouse=1 to the dev profile's Fallout.ini (false undoes it); it works without the game.
+The game window and the mouse: release_mouse frees the cursor while the game runs (DirectInput background mode); capture_mouse undoes it; unpause closes the pause menu (it opens on focus loss); background: focus loss no longer opens it (until foreground or the game ends). border: a title bar on the windowed game, so it can be dragged and clicked out of (borderless removes it); it also turns on a hotkey (default ctrl+f11) that frees and recaptures the mouse; hotkey sets that key (off stops it). persist=true writes bBackground Mouse=1 to the dev profile's Fallout.ini (false undoes it); it works without the game.
 
 **Actions:**
 
@@ -189,11 +189,15 @@ The game window and the mouse: release_mouse frees the cursor while the game run
 - `unpause`: Close the pause menu.
 - `background`: Keep the game running when its window loses focus.
 - `foreground`: Pause on focus loss again.
+- `border`: Give the windowed game a title bar and turn on the free-mouse hotkey.
+- `borderless`: Remove the title bar again.
+- `hotkey`: Set or turn off the key that frees and recaptures the mouse.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `action` | string | `status`, `release_mouse`, `capture_mouse`, `unpause`, `background`, `foreground` | `"status"` | status (default), release_mouse (free the cursor while the game runs), capture_mouse, unpause (close the pause menu), background (no pause on focus loss) or foreground. |
+| `action` | string | `status`, `release_mouse`, `capture_mouse`, `unpause`, `background`, `foreground`, `border`, `borderless`, `hotkey` | `"status"` | status (default), release_mouse (free the cursor while the game runs), capture_mouse, unpause (close the pause menu), background (no pause on focus loss), foreground, border (title bar on the windowed game, plus the free-mouse hotkey), borderless or hotkey. |
 | `persist` | boolean |  |  | If true, write bBackground Mouse=1 to the dev profile's Fallout.ini so every launch leaves the mouse free; false removes it. Omitted changes nothing. |
+| `hotkey` | string | up to 40 characters |  | For action=hotkey or border: the key that frees and recaptures the mouse, as ctrl+f11 (the default), shift+pause or f10; off stops it. |
 
 Example:
 
@@ -694,15 +698,15 @@ Example:
 
 **Kind:** act · **Toolset:** game
 
-The camera. get: position, yaw (0 = north, clockwise), pitch (positive looks down), FOV, first/third person, fly mode. set: a free camera at position (default: where it is) with yaw/pitch or look_at a ref; fov changes the world FOV; freeze (default true) stops the world while the camera is free. orbit ref: around a reference looking at its centre; yaw is relative to the reference's heading (180 = in front of it, 0 = behind), pitch is the look-down angle, distance or fit=true (from its size and the FOV). pov view=first|third. restore: back to the player's own view. Cells load around the player, not the camera.
+The camera. get: position, yaw (0 = north, clockwise), pitch (positive looks down), world and first-person FOV, first/third person, fly mode. set: a free camera at position (default: where it is) with yaw/pitch or look_at a ref; fov changes the world FOV only; freeze (default true) stops the world while the camera is free. orbit ref: around a reference looking at its centre; yaw is relative to the reference's heading (180 = in front of it, 0 = behind), pitch is the look-down angle, distance or fit=true (from its size and the FOV). pov view=first|third. restore: back to the player's own view. Cells load around the player, not the camera.
 
 **Actions:**
 
-- `get` (default): Camera position, yaw, pitch, field of view and view mode.
-- `set`: A free camera at a position, looking a direction or at a reference.
+- `get` (default): Camera position, yaw, pitch, world and first-person field of view, and view mode.
+- `set`: A free camera at a position, looking a direction or at a reference; fov sets the world FOV.
 - `orbit`: A camera around a reference, looking at its centre.
 - `pov`: Switch to first or third person.
-- `restore`: Back to the player's own view.
+- `restore`: Back to the player's own view and both fields of view.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
@@ -714,7 +718,7 @@ The camera. get: position, yaw (0 = north, clockwise), pitch (positive looks dow
 | `ref` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
 | `distance` | number | above 0, up to 20000 |  | For action=orbit: distance from the reference's centre in game units. Omit it and use fit=true to derive it. |
 | `fit` | boolean |  | `false` | For action=orbit: if true, choose the distance from the reference's size and the FOV. |
-| `fov` | number | 10 to 150 |  | Field of view in degrees; changes the world FOV when given. |
+| `fov` | number | 10 to 150 |  | For action=set: world FOV in degrees (first-person FOV kept). |
 | `view` | string | `first`, `third` |  | For action=pov: switch to first or third person. |
 | `freeze` | boolean |  | `true` | For action=set: if true (default) the world is stopped while the camera is free. |
 
@@ -1061,13 +1065,13 @@ Example:
 
 **Kind:** read · **Toolset:** game
 
-References around the player within `radius` game units (xNVSE GetRefs, the player's cell and loaded neighbours), nearest first; filter by form type code (42 NPC, 43 creature...) or base form id.
+References around the player within `radius` game units (xNVSE GetRefs, the player's cell and loaded neighbours), nearest first; filter by form type code (42 NPC, 43 creature...) or base form.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
 | `radius` | number | above 0, up to 100000 | `2000.0` | Distance from the player in game units, above 0 up to 100000. Default 2000. |
 | `form_type` | integer | 0 to 255 | `0` | Only references of this form type code, such as 42 (NPC) or 43 (creature). 0 (default) means all types. |
-| `base` | string | up to 10 characters |  | Only references of this base form, as a form id such as 0x00015038. |
+| `base` | string | up to 200 characters |  | Only references of this base form (form id or EditorID). |
 | `limit` | integer | 1 to 300 | `50` | Maximum number of references returned, nearest first, 1 to 300. Default 50. |
 
 Example:

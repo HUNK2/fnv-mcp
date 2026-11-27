@@ -29,6 +29,22 @@ def normalized(text):
     return text.replace(b'\r\n', b'\n').replace(b'\r', b'\n')
 
 
+DECLARED_KINDS = {'short': 1, 'long': 1, 'int': 1, 'float': 0, 'ref': 0, 'reference': 0,
+                  'string_var': 2, 'array_var': 3}
+
+
+def declared_kinds(text):
+    """Source declarations as {casefolded name: SLSD type}. SLSD type 2/3 marks string_var/array_var:
+    xNVSE's Script::GetVariableType reads VariableInfo.type when the script has no text loaded."""
+    declarations = {}
+    for line in text.decode('cp1252', 'cp1252-bytes').splitlines():
+        match = re.fullmatch(r'\s*(short|long|int|float|ref|reference|string_var|array_var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*',
+                             line.split(';', 1)[0], re.I)
+        if match:
+            declarations[match[2].casefold()] = DECLARED_KINDS[match[1].lower()]
+    return declarations
+
+
 def semantic_layout(compiled):
     # Format reference: TES5Edit Core/wbDefinitionsFNV.pas, wbSLSD/wbSCHRReq.
     # Independent reader: compare index/name/type, never the 19 unused SLSD bytes.
@@ -67,14 +83,7 @@ def verify_script(got, text, stype, formid, prior=None):
     if normalized(fields['SCTX'][0]) != normalized(text):
         raise ValueError('Stored SCTX differs from source')
     layout = semantic_layout(got['compiled'])
-    declarations = {}
-    types = {'short': 1, 'long': 1, 'int': 1, 'float': 0, 'ref': 0, 'reference': 0,
-             'string_var': 2, 'array_var': 3}
-    for line in text.decode('cp1252', 'cp1252-bytes').splitlines():
-        match = re.fullmatch(r'\s*(short|long|int|float|ref|reference|string_var|array_var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*',
-                             line.split(';', 1)[0], re.I)
-        if match:
-            declarations[match[2].casefold()] = types[match[1].lower()]
+    declarations = declared_kinds(text)
     if {name: kind for name, _, kind in layout} != declarations:
         raise ValueError('Semantic variable names/types differ from source')
     if struct.unpack_from('<I', header, 12)[0] != len(layout):

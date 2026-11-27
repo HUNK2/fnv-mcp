@@ -769,29 +769,88 @@ class LiveService:
         return {'formId': r['formId'], 'entries': entries,
                 'uses': ['BaseExtraList/BSExtraData layout (decomp, checked)', 'xNVSE ExtraDataType names and fields']}
 
-    def refs_near(self, radius=2000.0, form_type=0, limit=50, base=None):
-        self.in_game()
-        p = self.resolve('player')
-        result = self.link.eval('GetRefs %d 1 0 %.1f' % (int(form_type), float(radius)), p['ptr'])
+    # The companion sends at most this many items of an array (ARRAY_ITEMS in native/engine/fnvmcp_engine.c);
+    # refs_near asks for the rest with xNVSE slices, whose upper bound is included ([200:399] is 200 items).
+    ARRAY_PAGE = 200
+    SLICES_PER_BATCH = 10
+    # TESObjectREFR: base form pointer +0x20, position x, y, z +0x30 (both read live 2026-11-28 against
+    # GetBaseObject and GetPos in the showcase room); TESForm: FormID +0x0C.
+    REF_BASE, REF_POS = 0x20, 0x30
+
+    def _get_refs(self, query, player_ptr):
+        """Pointer and FormID of every reference GetRefs gives, past the companion's item limit, in GetRefs order and
+        de-duplicated by pointer; how many GetRefs said there are; and how many items came back."""
+        result = self.link.eval(query, player_ptr)
         element = result.get('result') or {}
         if not result.get('ok') or element.get('type') != 'array':
             raise LiveError('GETREFS_FAILED', 'GetRefs returned no array', result)
-        items = [i for i in element.get('items', []) if i.get('type') == 'form' and i.get('ptr')]
-        total = element.get('size', len(items))
-        out = []
-        ptrs = [int(i['ptr'], 16) for i in items]
-        per = ['GetBaseObject', 'GetName', 'GetDistance player', 'GetPos X', 'GetPos Y', 'GetPos Z', 'GetDisabled', 'GetDead']
-        ops = [('eval', hexs(e), word(ptr)) for ptr in ptrs for e in per]
-        values = [fnv_link.value_of(r) for r in self.link.batch(ops)] if ops else []
-        for k, item in enumerate(items):
-            v = values[k * len(per):(k + 1) * len(per)]
-            if base and v[0] != base.upper().removeprefix('0X').zfill(8):
+        pages = [element.get('items') or []]
+        total = element.get('size', len(pages[0]))
+        starts = list(range(len(pages[0]), total, self.ARRAY_PAGE)) if pages[0] else []
+        for k in range(0, len(starts), self.SLICES_PER_BATCH):
+            ops = [('eval', hexs('(%s)[%d:%d]' % (query, s, s + self.ARRAY_PAGE - 1)), word(player_ptr))
+                   for s in starts[k:k + self.SLICES_PER_BATCH]]
+            for r in self.link.batch(ops):
+                el = r.get('result') or {}
+                if r.get('ok') and el.get('type') == 'array':
+                    pages.append(el.get('items') or [])
+        refs, seen = [], set()
+        for item in (i for page in pages for i in page):
+            if item.get('type') != 'form' or not item.get('ptr'):
                 continue
-            out.append({'formId': item['formId'], 'base': v[0], 'name': v[1], 'distance': v[2],
-                        'position': {'x': v[3], 'y': v[4], 'z': v[5]}, 'disabled': bool(v[6]), 'dead': bool(v[7])})
-        out.sort(key=lambda e: e['distance'] if e['distance'] is not None else 1e12)
-        return {'radius': radius, 'formType': form_type, 'count': len(out), 'arrayTruncated': total > len(items),
-                'refs': out[:limit], 'truncated': len(out) > limit, 'uses': ['xNVSE GetRefs', 'xNVSE expressions']}
+            ptr = int(item['ptr'], 16)
+            if ptr not in seen:
+                seen.add(ptr)
+                refs.append((ptr, item.get('formId')))
+        return refs, total, sum(len(page) for page in pages)
+
+    def refs_near(self, radius=2000.0, form_type=0, limit=50, base=None):
+        self.in_game()
+        want = None
+        if base:
+            found = self.resolve(base)          # a FormID or an EditorID; REF_NOT_FOUND when there is no such form
+            kind = self.reads([(found['ptr'] + 4, 1)])[0]
+            if kind and kind[0] in self.REFERENCE_TYPES:
+                raise LiveError('BASE_IS_A_REFERENCE', '%s is a placed reference, not a base form. Next: pass its base '
+                                'form (fnv_ref gives it).' % base, {'formId': found.get('formId')})
+            want = found['ptr']
+        p = self.resolve('player')
+        refs, total, fetched = self._get_refs('GetRefs %d 1 0 %.1f' % (int(form_type), float(radius)), p['ptr'])
+        # Base and position of every reference from memory in one request; GetName and the rest only for the rows
+        # returned (one expression each per reference cost about 1,600 evaluations in a room of 200).
+        span = self.REF_POS + 12 - self.REF_BASE
+        raw = self.reads([(p['ptr'] + self.REF_POS, 12)] + [(ptr + self.REF_BASE, span) for ptr, _ in refs])
+        if raw[0] is None:
+            raise LiveError('MEMORY_UNREADABLE', "Cannot read the player's position")
+        origin = struct.unpack('<3f', raw[0])
+        rows = []
+        for (ptr, fid), data in zip(refs, raw[1:]):
+            if data is None:
+                continue                         # unloaded between GetRefs and the read
+            base_ptr = struct.unpack_from('<I', data, 0)[0]
+            if want is not None and base_ptr != want:
+                continue
+            pos = struct.unpack_from('<3f', data, self.REF_POS - self.REF_BASE)
+            rows.append((math.dist(pos, origin), ptr, fid, base_ptr, pos))
+        rows.sort(key=lambda r: r[0])
+        shown = rows[:limit]
+        base_ptrs = sorted({r[3] for r in shown})
+        bases = dict(zip(base_ptrs, self.form_ids(base_ptrs)))
+        per = ['GetName', 'GetDisabled', 'GetDead']
+        ops = [('eval', hexs(e), word(r[1])) for r in shown for e in per]
+        values = [fnv_link.value_of(r) for r in self.link.batch(ops)] if ops else []
+        out = []
+        for k, (dist, _ptr, fid, base_ptr, pos) in enumerate(shown):
+            v = values[k * len(per):(k + 1) * len(per)]
+            out.append({'formId': fid, 'base': (bases.get(base_ptr) or {}).get('formId'), 'name': v[0],
+                        'distance': round(dist, 2), 'position': {'x': round(pos[0], 2), 'y': round(pos[1], 2),
+                                                                 'z': round(pos[2], 2)},
+                        'disabled': bool(v[1]), 'dead': bool(v[2])})
+        return {'radius': radius, 'formType': form_type, 'count': len(rows), 'arrayTruncated': total > fetched,
+                'refs': out, 'truncated': len(rows) > limit,
+                'uses': ['xNVSE GetRefs, paged past the companion\'s 200 items with slices',
+                         'TESObjectREFR +0x20 base form and +0x30 position (checked live)',
+                         'xNVSE GetName, GetDisabled, GetDead for the rows returned']}
 
     def actor_ai(self, ref):
         self.in_game()
@@ -2078,7 +2137,7 @@ def _undo_unreadable(what):
 
 @undo_op('fly_set', repeatable=True)
 def _undo_fly_set(live, entry, undo):
-    from .fnv_eyes import fly_on
+    from .fnv_eyes import fly_on, fov_line, fovs
     want = bool(undo['on'])
     now = fly_on(live)
     if now is None:
@@ -2090,7 +2149,12 @@ def _undo_fly_set(live, entry, undo):
         if fly_on(live) != want:
             return {'undone': False, 'reason': 'the fly camera did not turn %s' % ('on' if want else 'off')}
     if undo.get('fov') and 10 <= float(undo['fov']) <= 150:     # the camera entry's field of view (S3 review I3)
-        return _console_undo(live, 'fov %s' % round(float(undo['fov']), 2))
+        # Both FOVs: a lone "fov X" also sets the first-person FOV to 75. An entry from before 2026-11-28 has no
+        # first-person value (and its "fov" was the first-person one): keep the current first-person FOV.
+        first = undo.get('firstPersonFov') or fovs(live)[1]
+        if not first:
+            return _undo_unreadable('the first-person FOV')
+        return _console_undo(live, fov_line(undo['fov'], first))
     return None
 
 

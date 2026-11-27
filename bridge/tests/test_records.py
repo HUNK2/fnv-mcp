@@ -124,5 +124,47 @@ class Validation(unittest.TestCase):
         self.assertAlmostEqual(struct.unpack('<6f', ref.get('DATA'))[5], 1.5707963, places=6)
 
 
+class CellWater(unittest.TestCase):
+    """The cell's "water" field. Golden values: ULBath 0010CDA6 and ULPenthouse 00125AAD in FalloutNV.esm (read
+    2026-11-27): DATA has bit 0x02, XCLW 000000cf (ULBath) or a height (ULPenthouse 81a9bb45), XNAM the noise
+    texture path, XCWT the water type after XNAM."""
+    NOISE = b'Data\\Textures\\Water\\wastelandwaterpotomac.dds\0'
+
+    def test_water_with_a_type_matches_the_games_bathhouse_cell(self):
+        cell = records.cell_interior(1, 'C', {'water': {'type': '@ULBathhouseWaterType'}}, water_type=0x0011CB36)
+        self.assertEqual([s.tag for s in cell.subrecords],
+                         ['EDID', 'DATA', 'XCLL', 'LTMP', 'LNAM', 'XCLW', 'XNAM', 'XCWT'])
+        self.assertEqual(cell.get('DATA'), b'\x03')                  # interior + has water
+        self.assertEqual(cell.get('XCLW').hex(), '000000cf')         # no cell water plane: placed water only
+        self.assertEqual(cell.get('XNAM'), self.NOISE)
+        self.assertEqual(cell.get('XCWT').hex(), '36cb1100')
+
+    def test_water_height_and_noise_texture_are_written(self):
+        cell = records.cell_interior(1, 'C', {'water': {'height': 6005.1875, 'noise_texture': 'Data\\Textures\\w.dds'}})
+        self.assertEqual(cell.get('XCLW').hex(), '80a9bb45')
+        self.assertEqual(cell.get('XNAM'), b'Data\\Textures\\w.dds\0')
+        self.assertIsNone(cell.get('XCWT'))                          # no type given: the game's default water
+        self.assertEqual(cell.get('DATA'), b'\x03')
+
+    def test_a_cell_without_water_keeps_gecks_no_water_values(self):
+        cell = records.cell_interior(1, 'C', {'flags': ['has_water']})
+        self.assertEqual(cell.get('XCLW').hex(), 'ffff7f7f')
+        self.assertEqual(cell.get('XNAM'), b'\0')
+        self.assertIsNone(cell.get('XCWT'))
+
+    def test_bad_water_fields_name_the_field(self):
+        cases = [
+            ({'water': 5}, '.water'),
+            ({'water': {'depth': 1}}, 'unknown water field'),
+            ({'water': {'height': float('inf')}}, '.water.height'),
+            ({'water': {'height': '10'}}, '.water.height'),
+            ({'water': {'noise_texture': 7}}, '.water.noise_texture'),
+        ]
+        for spec, fragment in cases:
+            with self.subTest(fragment=fragment), self.assertRaises(SpecError) as caught:
+                records.cell_interior(1, 'C', spec)
+            self.assertIn(fragment, str(caught.exception))
+
+
 if __name__ == '__main__':
     unittest.main()

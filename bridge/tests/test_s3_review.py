@@ -1,4 +1,5 @@
 """PLAN-3 S3 review fixes (batch S3.1-S3.3: I1-I4 and the unreadable-flag minor)."""
+import struct
 import sys
 import tempfile
 import unittest
@@ -79,12 +80,25 @@ class CameraHudTests(unittest.TestCase):
             return real(line, ref)
         self.live.console = console
 
+    def put_fovs(self, world, first):
+        player = 0x00710000
+        self.fake.link.put(fnv_eyes.PLAYER, player.to_bytes(4, 'little'))
+        self.fake.link.put(player + 0x670, struct.pack('<2f', world, first))
+
     def test_i3_camera_undo_puts_the_fov_back(self):
+        self.put_fovs(75.0, 55.0)
         eyes = fnv_eyes.EyesTools(self.live, sleep=lambda s: None)
         eyes.camera = lambda: Cam()
         eyes._remember()
+        self.put_fovs(40.0, 55.0)                 # the camera tool changed the world FOV
         self.live.revert_all()
-        self.assertIn('fov 75.0', self.lines)
+        self.assertIn('fov 75.0 55.0', self.lines, 'both FOVs: a lone "fov X" sets the first-person one to 75')
+
+    def test_an_older_camera_entry_keeps_the_current_first_person_fov(self):
+        from fnv_mcp.fnv_live import UNDO_OPS
+        self.put_fovs(40.0, 60.0)
+        UNDO_OPS['fly_set'](self.live, {}, {'op': 'fly_set', 'on': False, 'fov': 75.0})
+        self.assertIn('fov 75.0 60.0', self.lines)
 
     def test_i3_menus_toggle_undo_shows_the_hud_again(self):
         from fnv_mcp.fnv_render import RenderTools

@@ -6,6 +6,7 @@ Spec (JSON):
   "author": "2Shay", "description": "...", "masters": ["FalloutNV.esm"],
   "records": {"<EditorID>": {"type": "STAT"|"LIGH", ...fields}},
   "cells":   {"<EditorID>": {"name": ..., "lighting": {...},
+              "water": {"type": "@WaterEditorID", "height": z, "noise_texture": path},   # all three optional
               "objects": [{"ref_id": "salvatore", "base": "@EditorID"|"XXXXXXXX",
                            "position": [x,y,z], "rotation": [deg,deg,deg], "scale": 1.0}]}},
   "release": {}   # reserved for Milestone 3
@@ -184,6 +185,15 @@ def build(spec, formids, index=None, base_dir=None, script_cache=None, templates
     local = formids.sync(allocation_keys(spec))
     full = {k: self_byte | v for k, v in local.items()}
     own = {k: v for k, v in full.items() if not k.startswith(('REFR:', 'INFO:'))}
+    # placed references with an editor id can be named by records too (an AI package's location)
+    ref_cells = list(spec.get('cells', {}).items()) + [
+        kv for w in spec.get('worlds', {}).values() for kv in w.get('cells', {}).items()]
+    ref_edids = {}
+    for cell_id, cell in ref_cells:
+        for i, obj in enumerate(cell.get('objects', [])):
+            if obj.get('editor_id') and obj['editor_id'] not in own:
+                ref_edids[obj['editor_id']] = full[ref_key(cell_id, i, obj)]
+    own.update(ref_edids)
     for edid in own:
         if spec.get('records', {}).get(edid, {}).get('override'):
             continue
@@ -194,6 +204,7 @@ def build(spec, formids, index=None, base_dir=None, script_cache=None, templates
                             % (index.masters[clash[0][0]], clash[0][1], clash[0][2]))
     own_types = {k: v['type'] for k, v in spec.get('records', {}).items() if not v.get('override')}
     own_types.update({k: 'CELL' for k in spec.get('cells', {})})
+    own_types.update({k: 'REFR' for k in ref_edids})
     resolver = Resolver(masters, own, index, own_types)
 
     # Base records, grouped by type in GECK's top-group order.
@@ -231,7 +242,14 @@ def build(spec, formids, index=None, base_dir=None, script_cache=None, templates
     references = {}
     for cell_id, cell_spec in spec.get('cells', {}).items():
         cell_form = full[cell_id]
-        cell = records.cell_interior(cell_form, cell_id, {k: v for k, v in cell_spec.items()})
+        water, water_type = cell_spec.get('water'), 0
+        if isinstance(water, dict) and 'type' in water:
+            try:
+                water_type = resolver.resolve(water['type'], expect_types={'WATR'})
+            except FormIdError as e:
+                raise SpecError('cells.%s.water.type' % cell_id, str(e))
+        cell = records.cell_interior(cell_form, cell_id, {k: v for k, v in cell_spec.items()},
+                                     water_type=water_type)
         refs = place_objects(cell_id, cell_spec.get('objects', []), 'cells.%s' % cell_id, full, resolver, warnings,
                              references)
         persistent = [r for r in refs if r.flags & 0x400]

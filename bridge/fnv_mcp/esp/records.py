@@ -18,6 +18,9 @@ HEDR_VERSION = 1.34                  # FNV plugin format version, as GECK writes
 BRUS_NONE = 0xFF                     # STAT passthrough sound: none
 FLT_MAX = struct.unpack('<f', b'\xff\xff\x7f\x7f')[0]  # XCLW "no water"
 GECK_LNAM_DEFAULT = 0x9F             # inherit flags GECK writes for a new interior cell
+# A cell with water, as the game's own pool cells (ULBath, ULPenthouse in FalloutNV.esm, read 2026-11-27):
+XCLW_PLACED_WATER = bytes.fromhex('000000cf')        # has water but no cell water plane (ULBath: placed water only)
+WATER_NOISE_DEFAULT = 'Data\\Textures\\Water\\wastelandwaterpotomac.dds'    # XNAM of both cells
 # Bounds GECK assigns to a light without a model (the light-marker box; vanilla lights use it too).
 LIGHT_MARKER_BOUNDS = [-38, -40, -74, 38, 40, 48]
 
@@ -219,11 +222,16 @@ def xcll(lighting, where):
                         number(lighting.get('fog_power', 1.0), where + '.fog_power', 0, 100)))
 
 
-def cell_interior(form_id, edid, spec, where=None, lighting_template=0, vc1=0):
-    """Interior CELL. Lighting values given in the spec are not inherited from the template."""
+def cell_interior(form_id, edid, spec, where=None, lighting_template=0, vc1=0, water_type=0):
+    """Interior CELL. Lighting values given in the spec are not inherited from the template.
+
+    "water": {"type": reference to a WATR record (the caller resolves it and passes water_type), "height": the
+    cell's water plane, "noise_texture": path}. Giving it sets the has-water flag, which the game needs before it
+    draws any water in an interior, placed water (PWAT) included. Without "height" the cell has no water plane of
+    its own (XCLW 000000cf, as the game's bathhouse cell): use that with placed water."""
     where = where or 'cells.%s' % edid
     check_edid(edid, where)
-    allowed = {'name', 'flags', 'lighting', 'objects', 'inherit'}
+    allowed = {'name', 'flags', 'lighting', 'objects', 'inherit', 'water'}
     unknown = set(spec) - allowed
     if unknown:
         raise SpecError(where, 'unknown CELL field(s): %s' % ', '.join(sorted(unknown)))
@@ -237,6 +245,18 @@ def cell_interior(form_id, edid, spec, where=None, lighting_template=0, vc1=0):
         inherit = GECK_LNAM_DEFAULT
         for key in lighting:
             inherit &= ~LIGHTING_INHERIT.get(key, 0)
+    xclw, xnam = struct.pack('<f', FLT_MAX), b'\0'
+    water = spec.get('water')
+    if water is not None:
+        if not isinstance(water, dict):
+            raise SpecError(where + '.water', 'expected an object')
+        unknown = set(water) - {'type', 'height', 'noise_texture'}
+        if unknown:
+            raise SpecError(where + '.water', 'unknown water field(s): %s' % ', '.join(sorted(unknown)))
+        cell_flags |= CELL_FLAGS['has_water']
+        xclw = XCLW_PLACED_WATER if 'height' not in water else \
+            struct.pack('<f', number(water['height'], where + '.water.height', -1e6, 1e6))
+        xnam = text(water.get('noise_texture', WATER_NOISE_DEFAULT), where + '.water.noise_texture', 260)
     return record('CELL', form_id, [
         sub('EDID', zstring(edid)),
         sub('FULL', text(spec['name'], where + '.name')) if 'name' in spec else None,
@@ -244,8 +264,9 @@ def cell_interior(form_id, edid, spec, where=None, lighting_template=0, vc1=0):
         sub('XCLL', xcll(lighting, where + '.lighting')),
         sub('LTMP', form(lighting_template)),
         sub('LNAM', struct.pack('<I', inherit)),
-        sub('XCLW', struct.pack('<f', FLT_MAX)),
-        sub('XNAM', b'\0'),
+        sub('XCLW', xclw),
+        sub('XNAM', xnam),
+        sub('XCWT', form(water_type)) if water_type else None,
     ], vc1)
 
 

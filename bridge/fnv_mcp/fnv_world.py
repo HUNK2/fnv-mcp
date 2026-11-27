@@ -1046,6 +1046,83 @@ class WorldTools:
                 'exclusive, foreground', 'device': '0x%08X' % device}
 
     NOPAUSE = 'fnvmcp_nopause'      # native/modules/fnvmcp_nopause.c (tool gaps 7)
+    WINDOWFIX = 'fnvmcp_window'     # native/modules/fnvmcp_window.c: title bar and the free-mouse hotkey (2026-11-28)
+    DEFAULT_HOTKEY = 'ctrl+f11'
+    VK_NAMES = dict({'f%d' % i: 0x6F + i for i in range(1, 25)},
+                    pause=0x13, scrolllock=0x91, insert=0x2D, delete=0x2E, home=0x24, end=0x23, pageup=0x21,
+                    pagedown=0x22, backquote=0xC0, **{c: ord(c.upper()) for c in 'abcdefghijklmnopqrstuvwxyz0123456789'})
+    HOTKEY_MODS = {'ctrl': 1, 'control': 1, 'shift': 2, 'alt': 4}
+
+    @classmethod
+    def _parse_hotkey(cls, text):
+        """'ctrl+f11' -> (vk, mods); 'off' -> (0, 0)."""
+        words = [w for w in str(text).lower().replace(' ', '').split('+') if w]
+        if words == ['off']:
+            return 0, 0
+        mods = 0
+        for w in words[:-1]:
+            if w not in cls.HOTKEY_MODS:
+                raise LiveError('BAD_HOTKEY', 'Unknown modifier %r in %r: use ctrl, shift or alt, as ctrl+f11' % (w, text))
+            mods |= cls.HOTKEY_MODS[w]
+        vk = cls.VK_NAMES.get(words[-1]) if words else None
+        if vk is None:
+            raise LiveError('BAD_HOTKEY', 'Unknown key in %r: use a letter, digit, f1..f24, pause, scrolllock, insert, '
+                            'delete, home, end, pageup, pagedown or backquote, or off' % text)
+        return vk, mods
+
+    @classmethod
+    def _hotkey_name(cls, vk, mods):
+        if not vk:
+            return 'off'
+        key = next((k for k, v in cls.VK_NAMES.items() if v == vk), '0x%02X' % vk)
+        parts = [name for name, bit in (('ctrl', 1), ('shift', 2), ('alt', 4)) if mods & bit]
+        return '+'.join(parts + [key])
+
+    def _window_call(self, export, *args):
+        return self._native().call(self.WINDOWFIX, export, list(args)).get('value')
+
+    def _window_state(self):
+        """The window module's state, or None when it is not loaded."""
+        try:
+            if not self._native().is_loaded(self.WINDOWFIX):
+                return None
+            bits = self._window_call('fnvmcp_window_state')
+        except Exception:  # noqa: BLE001 - status never fails on this
+            return None
+        if not isinstance(bits, int):
+            return None
+        bits &= 0xFFFFFFFF
+        return {'titleBar': bool(bits & 1), 'mouseFreedByHotkey': bool(bits & 2),
+                'hotkey': self._hotkey_name((bits >> 8) & 0xFF, (bits >> 16) & 7)}
+
+    def _fullscreen(self):
+        """True when FalloutPrefs.ini (next to the dev profile's Fallout.ini) says bFull Screen=1."""
+        try:
+            prefs = self._ini_path().with_name('FalloutPrefs.ini')
+            for line in prefs.read_text(encoding='utf-8', errors='replace').splitlines():
+                if line.strip().lower().replace(' ', '').startswith('bfullscreen='):
+                    return line.split('=', 1)[1].strip() == '1'
+        except OSError:
+            return None
+        return None
+
+    def _window_fix(self, action, hotkey):
+        out = {}
+        loaded = self._native().bundled(self.WINDOWFIX)
+        out['module'] = ('loaded: the window procedure is subclassed and the hotkey is read each frame' if loaded
+                         else 'already loaded')
+        if action == 'hotkey' or hotkey is not None:
+            vk, mods = self._parse_hotkey(hotkey if hotkey is not None else self.DEFAULT_HOTKEY)
+            self._window_call('fnvmcp_window_hotkey', vk, mods)
+        if action in ('border', 'borderless'):
+            style = self._window_call('fnvmcp_window_border', 1 if action == 'border' else 0)
+            out['style'] = '0x%08X' % (style & 0xFFFFFFFF) if style is not None else None
+        out['window'] = self._window_state()
+        out['how'] = ('The hotkey (%s) frees the mouse while the game is the active window and captures it again; '
+                      'with the title bar on, click another window to leave the game. borderless puts the game\'s '
+                      'own style back.' % ((out['window'] or {}).get('hotkey') or self.DEFAULT_HOTKEY))
+        return out
+
 
     def _native(self):
         native = getattr(self, 'native', None)
@@ -1054,12 +1131,19 @@ class WorldTools:
             native = self.native = NativeTools(self.live)
         return native
 
-    def window(self, action='status', persist=None):
-        """status | release_mouse | capture_mouse | unpause | background | foreground; persist true/false writes
-        bBackground Mouse to the dev profile's Fallout.ini so every launch starts that way. background loads the
-        bundled nopause module (focus loss no longer opens the pause menu) until foreground or the game ends."""
-        if action not in ('status', 'release_mouse', 'capture_mouse', 'unpause', 'background', 'foreground'):
-            raise ValueError('action is status, release_mouse, capture_mouse, unpause, background or foreground')
+    WINDOW_ACTIONS = ('status', 'release_mouse', 'capture_mouse', 'unpause', 'background', 'foreground', 'border',
+                      'borderless', 'hotkey')
+
+    def window(self, action='status', persist=None, hotkey=None):
+        """status | release_mouse | capture_mouse | unpause | background | foreground | border | borderless | hotkey;
+        persist true/false writes bBackground Mouse to the dev profile's Fallout.ini so every launch starts that way.
+        background loads the bundled nopause module (focus loss no longer opens the pause menu) until foreground or
+        the game ends. border / borderless / hotkey load the bundled window module (title bar, free-mouse hotkey,
+        default ctrl+f11) until the game ends."""
+        if action not in self.WINDOW_ACTIONS:
+            raise ValueError('action is ' + ', '.join(self.WINDOW_ACTIONS))
+        if hotkey is not None and action not in ('border', 'hotkey'):
+            raise ValueError('hotkey is for action=hotkey or border')
         out = {'action': action}
         if persist is not None:
             out['ini'] = self._persist_background_mouse(bool(persist))
@@ -1079,6 +1163,18 @@ class WorldTools:
             if action == 'release_mouse':
                 user32.ClipCursor(None)
             self.live.journal.add({'kind': 'window', 'action': action, 'undo': None})
+        elif action in ('border', 'borderless', 'hotkey'):
+            if not hwnd:
+                raise LiveError('NO_WINDOW', 'The game window was not found')
+            if action == 'border' and self._fullscreen():
+                raise LiveError('FULLSCREEN', 'The game runs full screen (bFull Screen=1 in FalloutPrefs.ini): a title '
+                                'bar needs windowed mode. Set bFull Screen=0 and launch again, or use the hotkey only '
+                                '(action=hotkey).')
+            if action == 'borderless' and not self._native().is_loaded(self.WINDOWFIX):
+                out['note'] = 'The title bar was not on'
+            else:
+                out.update(self._window_fix(action, hotkey))
+                self.live.journal.add({'kind': 'window', 'action': action, 'undo': None})
         elif action == 'foreground':
             if self._native().is_loaded(self.NOPAUSE):
                 self._native().unload(self.NOPAUSE)
@@ -1103,11 +1199,17 @@ class WorldTools:
                         'gameWindowFocused': bool(hwnd) and user32.GetForegroundWindow() == hwnd,
                         'pauseMenuOpen': 'StartMenu' in visible, 'menus': visible,
                         'background': self._background_on(),
+                        'windowModule': self._window_state(),
                         'iniBackgroundMouse': self._read_background_mouse()}
         out['uses'] = ['OSInputGlobals 0x011F35CC (mouse device +0x30, flags +4 bit 8 = background mouse, as '
                        'MouseInput RecreateDevice 0x00A23C00 sets it)', 'IDirectInputDevice8 Unacquire / '
                        'SetCooperativeLevel(game window, NONEXCLUSIVE|BACKGROUND) / Acquire',
                        'INI bBackground Mouse ([Controls], read at input start-up 0x00A22660)']
+        if action in ('border', 'borderless', 'hotkey'):
+            out['uses'] += ['OSGlobals 0x011DEA0C +0x08 (the game window; WinMain gives it a plain caption, no buttons)',
+                            'window module fnvmcp_window: WM_WINDOWPOSCHANGING drops the main loop\'s focus-change '
+                            'move to the AdjustWindowRectEx origin, so the title bar stays on screen',
+                            'mouse hotkey: SetCooperativeLevel NONEXCLUSIVE|FOREGROUND and ClipCursor(NULL)']
         return out
 
     def _background_on(self):

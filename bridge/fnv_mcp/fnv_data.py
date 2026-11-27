@@ -705,8 +705,8 @@ class DataTools:
         cache (state/scripts/<project>.json), so its builder emits compiled scripts without GECK.
 
         Needs the last build of the plugin loaded in the game (its own forms must exist to be referenced). Each
-        script's bytecode, variables and references come from the in-game compile: xNVSE writes a scriptname
-        statement before compiling, so the first 4 bytes are dropped to get GECK's layout; runtime form ids are
+        script's bytecode, variables and references come from the in-game compile: the scriptname statement xNVSE
+        writes before compiling is dropped and the loop exits shifted to match (drop_partial_scriptname); runtime form ids are
         mapped back to the plugin's master-relative ids. Each entry is checked with the builder's own
         verify_script and carries an in-game provenance; the builder reuses it only while the sources, spec and
         build inputs stay the same (its compile context)."""
@@ -751,14 +751,24 @@ class DataTools:
             if data[:8] != b'\x1d\0\0\0\x1d\0\0\0':
                 results[edid] = {'compiled': False, 'errors': ['unexpected bytecode start %s' % data[:8].hex()]}
                 continue
-            scda = data[4:]
+            try:
+                scda = drop_partial_scriptname(data)
+            except ValueError as e:
+                results[edid] = {'compiled': False, 'errors': [str(e)]}
+                continue
             variables = compiled['variables']
             references = compiled['references']
             subs = [('SCHR', struct.pack('<4sIIIHH', b'\0' * 4, len(references), len(scda), len(variables), stype, 1)),
                     ('SCDA', scda), ('SCTX', text)]
             kinds = {'float': 0, 'int': 1, 'string': 2, 'array': 3, 'ref': 0}
+            # The in-game compile reports string_var/array_var as float; the stored type must say string/array
+            # because xNVSE reads VariableInfo.type at run time when the script text is not loaded.
+            declared = esp_scripts.declared_kinds(text)
             for v in variables:
-                subs.append(('SLSD', struct.pack('<I12sB7s', v['index'], b'\0' * 12, kinds.get(v['type'], 0), b'\0' * 7)))
+                kind = kinds.get(v['type'], 0)
+                if declared.get(v['name'].casefold()) in (2, 3):
+                    kind = declared[v['name'].casefold()]
+                subs.append(('SLSD', struct.pack('<I12sB7s', v['index'], b'\0' * 12, kind, b'\0' * 7)))
                 subs.append(('SCVR', v['name'].encode('cp1252', 'cp1252-bytes') + b'\0'))
             for ref in references:
                 if ref.get('kind') == 'variable':
@@ -779,7 +789,8 @@ class DataTools:
                                                       'CompileScript (fnvmcp engine companion)',
                                           'pid': (live.link.hello or {}).get('pid'), 'compiledAt': time.time(),
                                           'loadOrderIndex': '%02X' % loaded[plugin.lower()],
-                                          'adjustments': ['dropped the 4-byte scriptname statement xNVSE writes first',
+                                          'adjustments': ['string_var/array_var SLSD types taken from the source declarations',
+                                                          'dropped the scriptname statement xNVSE writes first; while/foreach exits shifted by 4',
                                                           'runtime form ids mapped to master-relative ids']}}
             changed = True
             results[edid] = {'compiled': True, 'cached': True, 'bytes': len(scda), 'variables': len(variables),
@@ -967,6 +978,56 @@ class DataTools:
 
 
 # ===================================================================================== helpers
+# xNVSE loop starts (While, ForEach; xNVSE CommandTable opcodes, read from an in-game compile) and Loop. A loop
+# start's data begins with a u32 absolute offset (from the first bytecode byte) of the statement after its Loop.
+_LOOP_STARTS = (0x153B, 0x153D)
+_LOOP_END = 0x153C
+
+
+def _statements(data):
+    """(offset, opcode, data offset, data length) for each statement; ReferenceFunction (0x1C) carries
+    its reference index before the real opcode (xNVSE ScriptIterator::ReadLine)."""
+    out, o = [], 0
+    while o < len(data):
+        if len(data) - o < 4:
+            raise ValueError('bytecode ends inside a statement header at %d' % o)
+        op, length = struct.unpack_from('<HH', data, o)
+        head = 4
+        if op == 0x1C:
+            op, length = struct.unpack_from('<HH', data, o + 4)
+            head = 8
+        out.append((o, op, o + head, length))
+        o += head + length
+    if o != len(data):
+        raise ValueError('bytecode statements overrun the data (%d of %d)' % (o, len(data)))
+    return out
+
+
+def drop_partial_scriptname(data):
+    """The in-game compile (xNVSE CompileScriptEx) runs as a partial script: it writes a scriptname statement into
+    the buffer before compiling, and the source's own `scn` writes a second one. GECK bytecode has one, and xNVSE
+    reads the begin block at a fixed offset after it (a Function block is found at byte 8), so drop the first 4
+    bytes. While/ForEach store absolute offsets into the buffer, so each is moved back by 4 too."""
+    if data[:8] != b'\x1d\0\0\0\x1d\0\0\0':
+        raise ValueError('unexpected bytecode start %s' % data[:8].hex())
+    statements = _statements(data)
+    ends = {o for (o, op, _, n), nxt in zip(statements, statements[1:] + [(len(data), 0, 0, 0)])
+            for o in [nxt[0]] if op == _LOOP_END}
+    out = bytearray(data[4:])
+    for o, op, at, length in statements:
+        if length < 4:
+            continue
+        target = struct.unpack_from('<I', data, at)[0]
+        if op in _LOOP_STARTS:
+            if target not in ends:
+                raise ValueError('loop at %d jumps to %d, which does not follow a Loop' % (o, target))
+            struct.pack_into('<I', out, at - 4, target - 4)
+        elif target in ends and op >= 0x1000 and op != _LOOP_END:
+            raise ValueError('statement %04X at %d looks like a loop start this builder does not know: '
+                             'its offsets cannot be moved' % (op, o))
+    return bytes(out)
+
+
 def _hexs(text):
     from .fnv_link import hexs
     return hexs(text)
