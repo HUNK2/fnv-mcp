@@ -591,8 +591,8 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                                 '(default) means all types.',
                    'base': 'Only references of this base form, as a form id such as 0x00015038.',
                    'limit': 'Maximum number of references returned, nearest first, 1 to 300. Default 50.'},
- 'fnv_render': {'action': 'toggle (a console render toggle), imagespace (apply or remove a modifier), shaders (reload '
-                          'shaders) or lights (list scene lights).',
+ 'fnv_render': {'action': 'toggle (a console render toggle), imagespace (apply or remove a modifier) or lights (list '
+                          'scene lights); shaders is refused.',
                 'name': 'For toggle: wireframe, sky, grass, trees, leaves, lod, menus, borders, primitives, collision, '
                         'test_light, motion_blur, eof_imagespace or debug_text. For imagespace: the IMAD form.',
                 'arg': 'For toggle: an extra argument passed to the console command, when it takes one.',

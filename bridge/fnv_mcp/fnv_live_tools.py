@@ -2172,8 +2172,8 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         """Render controls that still work in retail. toggle name=<wireframe, sky, grass, trees, leaves, lod, menus,
         borders, primitives (trigger and activator volumes drawn), collision, test_light, motion_blur,
         eof_imagespace, debug_text> [arg]: the game's own console toggle, with its flag before and after; run it
-        again to undo. imagespace name=<IMAD form> [remove]: apply or remove an image-space modifier. shaders:
-        RefreshShaders. lights [ref]: the scene lights with their positions, nearest to ref first."""
+        again to undo. imagespace name=<IMAD form> [remove]: apply or remove an image-space modifier. lights [ref]:
+        the scene lights with their positions, nearest to ref first. shaders: refused (crashes retail)."""
         return await invoke('fnv_render', lambda: render_tools.run(action, name=name, arg=arg, remove=remove, ref=ref),
                             'read' if action == 'lights' else 'act')
 
@@ -2359,7 +2359,7 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         """Assets in the running game. reload path: a model (.nif) or texture (.dds) is read from disk again by the
         loaded references that use it (no restart); a menu .xml with menu=<name> (HUDMainMenu...) is evicted and the
         menu rebuilt; a .kf is dropped from the cache (ref=<actor> rebuilds an actor holding it); .ini runs
-        RefreshINI, a shader package RefreshShaders. nif path / dds path: offline checks (header, links, collision,
+        RefreshINI (a shader package is refused). nif path / dds path: offline checks (header, links, collision,
         skin, textures; size, format, mips). users path: the records that name the file. watch path=<mod folder>:
         reload what changed since the last watch. file_log mode=start|read|stop: every file the engine opened or
         failed to find (missing=true for the failures; ext, folder filter); start it before entering a cell. where

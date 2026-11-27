@@ -154,7 +154,9 @@ RECOVERY = {
     'WAIT_TIMEOUT': 'Call fnv_time action=status (a paused clock or held gate never advances), then call again with '
                     'a larger timeout or a condition that can become true.',
     'GAME_RUNNING': 'Quit the game first (fnv_game action=quit), call this again, then fnv_game action=launch.',
-    'TOO_STEEP': 'Do what the message says: turn it (only when it names a heading), move it to flatter ground, or '
+    'UNSAFE_IN_RETAIL': 'Do not call this again: it would crash the retail game. Do what the message suggests '
+                        'instead.',
+    'TOO_STEEP':'Do what the message says: turn it (only when it names a heading), move it to flatter ground, or '
                  'pass rest="centre" or "high".',
 }
 DEFAULT_RECOVERY = 'Read the message: it says what to change. Change that and call again (fnv_status if the game ' \

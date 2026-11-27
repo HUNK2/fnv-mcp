@@ -906,18 +906,18 @@ Example:
 
 **Kind:** act · **Toolset:** game
 
-Render controls that still work in retail. toggle name=<wireframe, sky, grass, trees, leaves, lod, menus, borders, primitives (trigger and activator volumes drawn), collision, test_light, motion_blur, eof_imagespace, debug_text> [arg]: the game's own console toggle, with its flag before and after; run it again to undo. imagespace name=<IMAD form> [remove]: apply or remove an image-space modifier. shaders: RefreshShaders. lights [ref]: the scene lights with their positions, nearest to ref first.
+Render controls that still work in retail. toggle name=<wireframe, sky, grass, trees, leaves, lod, menus, borders, primitives (trigger and activator volumes drawn), collision, test_light, motion_blur, eof_imagespace, debug_text> [arg]: the game's own console toggle, with its flag before and after; run it again to undo. imagespace name=<IMAD form> [remove]: apply or remove an image-space modifier. lights [ref]: the scene lights with their positions, nearest to ref first. shaders: refused (crashes retail).
 
 **Actions:**
 
 - `toggle`: A console render toggle (wireframe, collision, sky...); run it again to undo.
 - `imagespace`: Apply or remove an image-space modifier.
-- `shaders`: Reload the shaders.
+- `shaders`: Refused: crashes retail (UNSAFE_IN_RETAIL).
 - `lights`: The scene lights, nearest first.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `action` | string | `toggle`, `imagespace`, `shaders`, `lights` | required | toggle (a console render toggle), imagespace (apply or remove a modifier), shaders (reload shaders) or lights (list scene lights). |
+| `action` | string | `toggle`, `imagespace`, `shaders`, `lights` | required | toggle (a console render toggle), imagespace (apply or remove a modifier) or lights (list scene lights); shaders is refused. |
 | `name` | string | up to 80 characters |  | For toggle: wireframe, sky, grass, trees, leaves, lod, menus, borders, primitives, collision, test_light, motion_blur, eof_imagespace or debug_text. For imagespace: the IMAD form. |
 | `arg` | string | up to 40 characters |  | For toggle: an extra argument passed to the console command, when it takes one. |
 | `remove` | boolean |  | `false` | For imagespace: if true, remove the modifier instead of applying it. Default false. |
@@ -2144,7 +2144,7 @@ Example:
 
 **Kind:** act · **Toolset:** game
 
-Assets in the running game. reload path: a model (.nif) or texture (.dds) is read from disk again by the loaded references that use it (no restart); a menu .xml with menu=<name> (HUDMainMenu...) is evicted and the menu rebuilt; a .kf is dropped from the cache (ref=<actor> rebuilds an actor holding it); .ini runs RefreshINI, a shader package RefreshShaders. nif path / dds path: offline checks (header, links, collision, skin, textures; size, format, mips). users path: the records that name the file. watch path=<mod folder>: reload what changed since the last watch. file_log mode=start|read|stop: every file the engine opened or failed to find (missing=true for the failures; ext, folder filter); start it before entering a cell. where path: which source wins (loose in a mod, Data, an archive). queue: the IO queue (wait_idle). models: the model cache. archives: the archives and loose roots in order. Making files (guide "assets"): make_nif path=<.glb>, make_kf path=<.glb or keys .json>, make_dds path=<image>, each to out=<Data path> in the mod folder; extract path: into the state folder; preview path=<nif>: an offline PNG.
+Assets in the running game. reload path: a model (.nif) or texture (.dds) is read from disk again by the loaded references that use it (no restart); a menu .xml with menu=<name> (HUDMainMenu...) is evicted and the menu rebuilt; a .kf is dropped from the cache (ref=<actor> rebuilds an actor holding it); .ini runs RefreshINI (a shader package is refused). nif path / dds path: offline checks (header, links, collision, skin, textures; size, format, mips). users path: the records that name the file. watch path=<mod folder>: reload what changed since the last watch. file_log mode=start|read|stop: every file the engine opened or failed to find (missing=true for the failures; ext, folder filter); start it before entering a cell. where path: which source wins (loose in a mod, Data, an archive). queue: the IO queue (wait_idle). models: the model cache. archives: the archives and loose roots in order. Making files (guide "assets"): make_nif path=<.glb>, make_kf path=<.glb or keys .json>, make_dds path=<image>, each to out=<Data path> in the mod folder; extract path: into the state folder; preview path=<nif>: an offline PNG.
 
 **Actions:**
 

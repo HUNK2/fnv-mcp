@@ -474,7 +474,7 @@ ACTIONS = {
     'fnv_render': {
         'toggle': "A console render toggle (wireframe, collision, sky...); run it again to undo.",
         'imagespace': 'Apply or remove an image-space modifier.',
-        'shaders': 'Reload the shaders.',
+        'shaders': 'Refused: crashes retail (UNSAFE_IN_RETAIL).',
         'lights': 'The scene lights, nearest first.'},
     'fnv_replay': {
         'record': 'Save the game as the start, seed the random numbers and record input frame by frame.',
