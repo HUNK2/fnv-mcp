@@ -333,85 +333,135 @@ FACTS.update({
 # Functions with a decomp name only are hooked to observe or not used; nothing calls them.
 GAMEPLAY_FACTS = {
     'MagicTarget::AddActiveEffect': {
-        'address': 0x00823210, 'proof': 'decomp name', 'use': 'hook (observe)', 'live': 'pending',
+        'address': 0x00823210, 'proof': 'decomp name', 'use': 'hook (observe)',
+        'live': ("checked 2026-11-30: hooked in Doc Mitchell's house; a stimpak gave added rows (target, caster "
+                 'player), BarkScorpionPoison on Doc with PoisonResist 100 gave 3 refused rows and with 0 three '
+                 'added; rows in frame order'),
         'evidence': 'decomp magictarget.cpp: refusal branches FULLY RESISTED, hostile, Invalid Target; thiscall '
                     '(caster, item, effect) -> bool'},
     'MagicTarget::StackActiveEffect': {
-        'address': 0x00824C00, 'proof': 'decomp name', 'use': 'hook (observe)', 'live': 'pending',
+        'address': 0x00824C00, 'proof': 'decomp name', 'use': 'hook (observe)',
+        'live': ('checked 2026-11-30: called after AddActiveEffect for each stimpak and poison effect (not stacked '
+                 'rows); never called for the fully resisted cast'),
         'evidence': 'decomp magictarget.cpp: thiscall (item, caster, effect) -> bool stacked'},
     'ActiveEffect.layout': {
-        'offset': 0x00, 'proof': 'CommonLibNV', 'live': 'pending',
+        'offset': 0x00, 'proof': 'CommonLibNV',
+        'live': ('checked 2026-11-30: snapshot magnitude/duration (stimpak 6/6 and 7/6, poison 5/30, 2/30) equal '
+                 'fnv_effects ref=; spell type +0x2C potion 7, poison 5; the item argument is a MagicItem subobject '
+                 '(named through RTTI subobjectOffset)'),
         'evidence': 'ActiveEffect.h: spell +0x08, effect item +0x0C, magnitude +0x1C, duration +0x20, caster +0x28, '
                     'spell type +0x2C, source +0x3C'},
     'EffectSetting.flags': {
-        'offset': 0x58, 'proof': 'CommonLibNV', 'live': 'pending',
+        'offset': 0x58, 'proof': 'CommonLibNV',
+        'live': ('checked 2026-11-30: Poison 00031851 hostile with resist PoisonResist; ReducePerception not hostile.'
+                 ' A poison item is resisted by PoisonResist on every effect (actor GetEffectiveness 0x008C40E0, '
+                 'actor value 19)'),
         'evidence': 'EffectSetting.h data +0x58 (bit 0 hostile), resist actor value +0x68; EffectItem setting +0x14'},
     'TESDataHandler.reputations': {
-        'offset': 0x90, 'proof': 'CommonLibNV', 'live': 'pending',
+        'offset': 0x90, 'proof': 'CommonLibNV',
+        'live': ('checked 2026-11-30: 13 TESReputation rows, skipped 0 (RepNVPrimm ... RepNVPowderGanger)'),
         'evidence': 'TESDataHandler.h listReputations +0x90, listChallenges +0x98 (its quests +0x118 agree with '
                     'fnv_agent)'},
     'TESReputation.values': {
-        'offset': 0x40, 'proof': 'proven readers', 'live': 'pending',
+        'offset': 0x40, 'proof': 'proven readers',
+        'live': ('checked 2026-11-30: fame +0x44 = GetReputation <rep> 1, infamy +0x48 = GetReputation <rep> 0 (NCR '
+                 '30/10, Primm 0/30, Boomers 50/50, Goodsprings 7, Freeside 20); maximum +0x40 (NCR 80)'),
         'evidence': 'maximum +0x40, fame +0x44, infamy +0x48: GetPositiveRatio 0x00616A20 and GetNegativeRatio '
                     '0x00616A40 (proven)'},
     'TESReputation::GetReputationLevel': {
-        'address': 0x00616950, 'proof': 'proven', 'use': 'none (its rule is re-done in Python)', 'live': 'pending',
+        'address': 0x00616950, 'proof': 'proven', 'use': 'none (its rule is re-done in Python)',
+        'live': ('checked 2026-11-30: the Python rule equals fnv_engine_call 0x00616950 (kind 1 fame, 0 infamy) for 5'
+                 ' factions x 2 kinds, and the Pip-Boy titles (Accepted x3, Vilified, Wild Child); settings +4 = '
+                 '0.15, 0.5, 1.0'),
         'evidence': 'rank 0..3 from value / maximum against the settings 0x011CBA7C, 0x011CBC70, 0x011CBD68 (value '
                     '+4, FUN_00403e20); fnvsym review:community-42'},
     'TESChallenge.progress': {
-        'offset': 0x6C, 'proof': 'proven reader', 'live': 'pending',
+        'offset': 0x6C, 'proof': 'proven reader',
+        'live': ('checked 2026-11-30: 184 challenges; after kills Kaboom 0->2, Animal Control 0->2, Lord Death 1->3 '
+                 '(= GetPCMiscStat Total Things Killed 3); completed false = GetChallengeCompleted 0 (no completed '
+                 'one reached). Types 12 (craft) and 13 (scripted, 50 DLC challenges) exist'),
         'evidence': 'data +0x54 (type, threshold, flags, interval), progress +0x6C, flags +0x70 bit 2 completed '
                     '(TESChallenge::GetCompleted 0x005A6150 proven)'},
     'MiscStats.table': {
-        'address': 0x011C6D50, 'proof': 'decomp', 'live': 'pending',
+        'address': 0x011C6D50, 'proof': 'decomp',
+        'live': ('checked 2026-11-30: 43 names from the game table (Health From Stimpaks, capital F, differs from the'
+                 ' fallback list); Stimpaks Taken 1, Health From Stimpaks 39, Creatures Killed 2, Total Things Killed'
+                 ' 3 equal GetPCMiscStat'),
         'evidence': 'MiscStat*[43], value at +4 (AddMiscStat 0x004D5E10); names char*[43] at 0x01189280 '
                     '(FindMiscStatIndex 0x004D5EB0, probable)'},
     'ProcessLists.crimeLists': {
-        'address': 0x011E0E80 + 0x44, 'proof': 'proven walkers', 'live': 'pending',
+        'address': 0x011E0E80 + 0x44, 'proof': 'proven walkers',
+        'live': ('checked 2026-11-30: two steal crimes appeared in list 0 after an owned stimpak was activated by the'
+                 ' player in view of Doc Mitchell'),
         'evidence': 'm_pkCrimeLists[5] (decomp static assert); GetCrimeIndex 0x00972740 and GetCrimeByIndex '
                     '0x009727C0 proven'},
     'Crime.layout': {
-        'offset': 0x00, 'proof': 'CommonLibNV + decomp', 'live': 'pending',
+        'offset': 0x00, 'proof': 'CommonLibNV + decomp',
+        'live': ('checked 2026-11-30: type steal, criminal player, target the stolen reference, witness Doc Mitchell,'
+                 ' stolen Stimpak x1, owner DocMitchell (NPC), crime numbers 0/1; bGuardRespond +0x2C read true with '
+                 'no guards present'),
         'evidence': 'Crime.h 0x3C: type +4, target +8, criminal +0x0C, reported +0x10, witnesses list +0x1C '
                     '(Crime::IsActorInList 0x009EB9A0), guards responding +0x2C, enemy factions +0x38'},
     'ProcessLists::FindCrime': {
-        'address': 0x00972570, 'proof': 'decomp name', 'use': 'none (not called)', 'live': 'pending',
+        'address': 0x00972570, 'proof': 'decomp name', 'use': 'none (not called)',
+        'live': ('not called (nothing to check)'),
         'evidence': 'decomp processlists.cpp; fnv_reaction crimes walks the lists instead'},
     'ExtraPlayerCrimeList.crimes': {
-        'offset': 0x0C, 'proof': 'proven', 'live': 'pending',
+        'offset': 0x0C, 'proof': 'proven',
+        'live': ('checked 2026-11-30: Doc Mitchell after the thefts: count 2, steal x2, and fnv_reaction '
+                 'angryWithPlayerFromCrime true'),
         'evidence': 'extra type 0x35, list pointer +0x0C (ExtraDataList::GetPlayerCrimeList 0x0041CF00 proven)'},
     'CombatPlanner::ExpandNode': {
-        'address': 0x009950C0, 'proof': 'class proven, decomp name', 'use': 'hook (observe)', 'live': 'pending',
+        'address': 0x009950C0, 'proof': 'class proven, decomp name', 'use': 'hook (observe)',
+        'live': ('checked 2026-11-30: hooked during a Doc vs player fight: 323 nodes, 155 dead ends, costs 0..1.6, '
+                 'combat went on (attack ranged); rows stop when the fight ends; hook removed. The planner (ecx) is a'
+                 ' temporary object: its +0x2058 owner is stale by read time (read 0x3F34D5F9), so rows are not '
+                 'attributed to an actor'),
         'evidence': 'decomp combatplanner.cpp: thiscall (node, out) -> bool; node cost +0, user data +8; planner '
                     'owner +0x2058'},
     'CombatManager.pointer': {
-        'address': 0x011F1958, 'proof': 'decomp', 'live': 'pending',
+        'address': 0x011F1958, 'proof': 'decomp',
+        'live': ('checked 2026-11-30: a CombatManager with one group during the fight; before any fight 0 groups'),
         'evidence': 'decomp combatstate.cpp DAT_011f1958 then +0x14 threat map; groups +0, threat map +0x14, cover '
                     'map +0x18 (combatmanager_types_CombatManager.h)'},
     'CombatThreat.layout': {
-        'offset': 0x00, 'proof': 'CommonLibNV', 'live': 'pending',
+        'offset': 0x00, 'proof': 'CommonLibNV',
+        'live': ('checked 2026-11-30: player.fireweapon WeapGrenadeFrag: one GrenadeProjectile Frag Grenade, radius '
+                 '881.8, damage 125, start/end 769.03/772.53, Doc 106 units away, inside'),
         'evidence': 'CombatThreat.h: ref +0, radius +4, start +8, end +0x0C, damage +0x10; the map is a NiTMap'},
     'CombatGroup.strategy': {
-        'offset': 0x28, 'proof': 'CommonLibNV', 'live': 'pending',
+        'offset': 0x28, 'proof': 'CommonLibNV',
+        'live': ('partly 2026-11-30: one-member group had no strategy (pointer 0, strategy none); members 1, targets '
+                 '1, strengths read; a group with a strategy was not reached'),
         'evidence': 'CombatGroup.h strategy +0x28 (type +4: 0 fall back, 1 advance, 2 flank, 3 ambush), forced '
                     '+0x2C, strengths +0xC0 and +0xC8'},
     'FollowerBarks.queue': {
-        'address': 0x011E0098, 'proof': 'decomp', 'live': 'pending',
+        'address': 0x011E0098, 'proof': 'decomp',
+        'live': ('checked 2026-11-30: Doc as teammate, DamageAV Health 50 (15 of 65): one entry speaker Doc, major '
+                 'health warning, two GetTickCount deadlines'),
         'evidence': 'decomp followerbarks.cpp UpdateBarks 0x008D5BC0 walks it; entry {speaker, type, two tick '
                     'deadlines} (CommonLibNV)'},
     'FollowerBarkEntry::Trigger': {
-        'address': 0x008D6050, 'proof': 'probable', 'use': 'none (trigger dropped, fix round 1)', 'live': 'pending',
+        'address': 0x008D6050, 'proof': 'probable', 'use': 'none (trigger dropped, fix round 1)',
+        'live': ('not used (trigger dropped, fix round 1)'),
         'evidence': 'CommonLibNV Offsets.h Trigger 0x4D6050; fnvsym review:community-187; its callers queue and '
                     'delete the entry, so no bridge-made entry is passed to it'},
     'PlayerCharacter.teammates': {
-        'offset': 0x5FC, 'proof': 'CommonLibNV', 'live': 'pending',
+        'offset': 0x5FC, 'proof': 'CommonLibNV',
+        'live': ('checked 2026-11-30: SetPlayerTeammate 1 on Doc: teammates [Doc], count 1; after SetPlayerTeammate '
+                 '0: [] and 0'),
         'evidence': 'PlayerCharacter.h pListOfTeammates +0x5FC, iTeammateCount +0xD68'},
     'ProcessLists.levels': {
-        'address': 0x011E0E80, 'proof': 'decomp', 'live': 'pending (fnv_memory reads the same ranges)',
+        'address': 0x011E0E80, 'proof': 'decomp',
+        'live': ('checked 2026-11-30: 1 high (Doc) = CountHighActors 0x0096BC50 (1), 2071 low; processLevel equals '
+                 'list on all 248 rows read. The alive list +0x80 is empty after a coc start (rebuilt only on save '
+                 'load)'),
         'evidence': 'object array base +0x08, head indices +0x14, tail indices +0x24 (processlists_ProcessArray.h), '
                     'alive actor list +0x80'},
     'VATS.singleton': {
-        'address': 0x011F2250, 'proof': 'proven user', 'live': 'pending',
+        'address': 0x011F2250, 'proof': 'proven user',
+        'live': ('partly 2026-11-30: outside VATS mode 0 (none), 0 commands. VATS could not be opened (injected input'
+                 ' does not open it), so the queue layout is unchecked'),
         'evidence': 'VATS::ClearCommandList 0x009CA410 (proven) runs on it; command list +0, mode +8 (decomp static '
                     'asserts); VATS_COMMAND 0x28 (CommonLibNV)'},
 }

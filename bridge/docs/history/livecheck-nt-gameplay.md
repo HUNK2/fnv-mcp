@@ -41,7 +41,7 @@ re-done in Python with the three threshold settings; fix round 1 calls nothing),
 `MiscStats.table`.
 
 1. `fnv_systems action=reputation` -> about 13-20 rows (RepNVGoodsprings, RepNVNCR...), `maximum` > 0. Compare one
-   with the script: `fnv_run_script source="GetReputation RepNVGoodsprings 0"` (fame) and `... 1` (infamy). Pass:
+   with the script: `fnv_run_script source="GetReputation RepNVGoodsprings 1"` (fame) and `... 0` (infamy; live check: 1 is fame). Pass:
    equal values, and `skipped` is 0 (every pointer of the list is a TESReputation; more than 0 means the +0x90
    offset is wrong). Then `fnv_run_script source="AddReputation RepNVGoodsprings 0 3"` (or the console) and read again:
    fame grows, and `fameRank` matches what the Pip-Boy shows (ranks are fame / maximum against the settings
@@ -123,3 +123,24 @@ Facts: `VATS.singleton`.
    `mode: target select` (or menu), two rows with the target, `limb: PerceptionCondition`, `actionPoints` the AP
    cost the menu shows. Pass settles the command layout.
 3. Confirm the queue; during playback `mode: playback` and the queue empties.
+
+## Result of the live check (2026-11-30)
+
+Run in-process on `new-tools`, MO2 Dev profile, `coc GSDocMitchellHouse` (no save loaded or written).
+
+- R18 effects log: FIXED. Stimpak and BarkScorpionPoison rows as expected; the item argument is a MagicItem
+  subobject (now named through RTTI); a poison item is resisted by PoisonResist on every effect (reason fixed);
+  the verdict counts every attempt. Filter on Doc kept player rows out. Hooks removed.
+- R23 reputation PASS (5 factions: Python rank = GetReputationLevel 0x00616950 = Pip-Boy title; AddReputation's
+  value is a size index: use AddReputationExact); challenges FIXED (types 12 craft and 13 scripted; progress rises
+  on kills); stats PASS (game names, values = GetPCMiscStat).
+- R24 crimes PASS: an owned Stimpak activated by the player in front of Doc gave steal rows with the right criminal,
+  witness, stolen item and owner; Doc's ExtraPlayerCrimeList count 2. SendAssaultAlarm made no crime.
+- R30 combat plan SMALLER: hooks and counts work in a real fight without disturbing it; the planner is a temporary
+  object, so rows carry no actor (`actorReason`).
+- R31 barks PASS (teammate list and count; a major health warning entry after DamageAV).
+- R32 threat PASS for the threat map (a fired frag grenade, radius 881.8, damage 125); group strategy not reached
+  (one-member group, no strategy object).
+- R38 census FIXED: high count = CountHighActors; the alive list is empty after a coc start (inAliveList now null),
+  reasons for the player and non-actors.
+- R39 VATS queue: only the outside-VATS read (mode none); injected input does not open VATS.
