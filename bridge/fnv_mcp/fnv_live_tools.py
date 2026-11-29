@@ -1747,8 +1747,9 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         from one ref to another (eye height); returns whether it hits, the hit object and its reference, and the
         hit point. ground_at {x, y} instead returns the terrain height there."""
         if ground_at:
-            return await invoke('fnv_raycast', lambda: engine_ai.ground_height(ground_at.get('x', 0.0),
-                                                                                ground_at.get('y', 0.0)))
+            return await invoke('fnv_raycast', lambda: engine_ai.ground_height(
+                ground_at.get('x', 0.0), ground_at.get('y', 0.0), z=ground_at.get('z'),
+                up=None if ground_at.get('z') is None else engine_ai.GROUND_RAY_FROM_Z))
         return await invoke('fnv_raycast', lambda: engine_ai.raycast(xyz_dict(start), xyz_dict(end), from_ref, to_ref,
                                                                      layer))
 
