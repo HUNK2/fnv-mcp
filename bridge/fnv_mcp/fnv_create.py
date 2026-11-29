@@ -528,7 +528,11 @@ class AssetTools:
         try:
             engine = self.live.engine()
             for c in sorted({e['caller'] for e in out})[:40]:
-                names[c] = (engine.summary(int(c, 16)) or {}).get('name')
+                try:
+                    hit = engine.containing(int(c, 16))  # a return address is inside a function, not its start
+                    names[c] = engine.summary(hit[0], with_location=False)['name'] if hit else None
+                except Exception:  # noqa: BLE001 - names are extra
+                    names[c] = None
         except Exception:  # noqa: BLE001 - names are extra
             pass
         for e in out:
