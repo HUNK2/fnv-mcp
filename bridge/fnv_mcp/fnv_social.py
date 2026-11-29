@@ -780,7 +780,7 @@ def _describe(entry):
 
 
 def _fmt(v):
-    if isinstance(v, float) and v == int(v):
+    if isinstance(v, float) and math.isfinite(v) and v == int(v):
         return '%d' % v
     return str(v)
 

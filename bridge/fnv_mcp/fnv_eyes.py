@@ -311,13 +311,14 @@ class EyesTools:
         if self.saved and self.saved.get('pid') == pid and not self._saved_undone():
             return
         state = self.fly_state()
-        self.saved = {'pid': pid, 'fly': state['fly'], 'pose': state.get('pose'), 'fov': self.camera().fov}
-        self.live.changing('camera')
+        saved = {'pid': pid, 'fly': state['fly'], 'pose': state.get('pose'), 'fov': self.camera().fov}
+        self.live.changing('camera')       # may refuse: self.saved is only set once it has not
         # The undo sets the fly camera off; it reads the flag first, so it never toggles blind (R7).
-        entry = self.live.journal.add({'kind': 'camera', 'saved': self.saved,
+        entry = self.live.journal.add({'kind': 'camera', 'saved': saved,
                                        'undo': {'op': 'fly_set', 'on': state['fly'],
-                                                'fov': round(self.saved['fov'], 2) if self.saved['fov'] else None}})
-        self.saved['journalId'] = (entry or {}).get('id')
+                                                'fov': round(saved['fov'], 2) if saved['fov'] else None}})
+        saved['journalId'] = (entry or {}).get('id')
+        self.saved = saved
 
     def _mark_camera_undone(self, saved):
         """restore() puts the camera back itself, so the journal's blind `tfc` undo must not run again (it would
@@ -715,8 +716,8 @@ class EyesTools:
             found('disabled', 'The reference is disabled (by script or by its enable parent). Next: fnv_ref for the '
                               'enable parent; fnv_world_edit enable.')
         root = self._root(r['ptr']) if info.get('has3D') else 0
-        if root:
-            node = self.live.reads([(root, 0xA0)])[0]
+        node = self.live.reads([(root, 0xA0)])[0] if root else None
+        if node:
             flags = _u32(node, NODE_FLAGS)
             scale = _f(node, NODE_SCALE)
             if flags & 1:
@@ -816,7 +817,7 @@ class EyesTools:
         if action == 'sequence':
             return self._photo_sequence(int(frames or 10), int(every or 1), size, hide_hud, name)
         if action == 'compare':
-            return self._photo_compare(baseline, size, name)
+            return self._photo_compare(baseline, size, name, hide_hud)
         if action == 'sheet':
             return self._photo_ref(ref, angles or ['front', 'side', 'back'], size, hide_hud, name, distance) \
                 if ref else self._photo_view(hide_hud, label, size, name)
@@ -924,11 +925,15 @@ class EyesTools:
                 'frames': shots, 'every': every,
                 'note': 'The frame gate held the game between images; each step ran exactly `every` frames.'}
 
-    def _photo_compare(self, baseline, size, name):
+    def _photo_compare(self, baseline, size, name, hide_hud=True):
         from PIL import Image, ImageChops
         if not baseline or not Path(baseline).exists():
             raise ValueError('baseline is the path of an earlier photo')
-        now = self._shot('%s-%s' % (name or 'compare', _uniq()), size)['path']
+        back = self._hud_off(hide_hud)      # the baseline from `view` had the HUD hidden by default
+        try:
+            now = self._shot('%s-%s' % (name or 'compare', _uniq()), size)['path']
+        finally:
+            back()
         a = Image.open(baseline).convert('RGB')
         b = Image.open(now).convert('RGB').resize(a.size)
         diff = ImageChops.difference(a, b).convert('L')
