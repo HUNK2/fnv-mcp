@@ -174,7 +174,7 @@ class SinkTools:
     def _forms(self, pointers):
         """{pointer: form id} for the pointers whose first word is a vtable in the game's image and whose form id
         resolves."""
-        want = sorted(p for p in pointers if 0x01400000 <= p < 0x7FFF0000)
+        want = sorted(p for p in pointers if 0x01400000 <= p < 0xFFFF0000)
         if not want:
             return {}
         out = {}

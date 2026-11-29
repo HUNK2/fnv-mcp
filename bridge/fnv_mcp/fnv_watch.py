@@ -117,7 +117,7 @@ class FieldWatchTools:
         pointers = {}
         if follow:
             words = struct.unpack('<%dI' % (size // 4), before[:size // 4 * 4])
-            cands = sorted({w for w in words if 0x01000000 <= w < 0x7FFF0000 and not w & 3})
+            cands = sorted({w for w in words if 0x01000000 <= w < 0xFFFF0000 and not w & 3})
             classes = self.live.rtti(cands) if cands else {}
             for k, w in enumerate(words):
                 if w in classes and (classes[w] or {}).get('class') and w not in {p[0] for p in pointers.values()}:
