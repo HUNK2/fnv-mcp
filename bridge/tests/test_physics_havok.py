@@ -1,0 +1,436 @@
+"""fnv_physics collide, world, water and ragdoll (TOOL-BUILD-PLAN task 7) against a fake game memory (no game
+needed): the re-implemented filter rules step by step, and each action's reads, calls and refusals."""
+import math
+import struct
+import unittest
+
+from fnv_mcp import fnv_havok
+from fnv_mcp.fnv_conv import ConvError
+from fnv_mcp.fnv_havok import HavokTools, bhk_rule, decode, group_filter_rule
+from fnv_mcp.fnv_inspect import HAVOK_TO_GAME, PhysicsTools
+
+
+class Memory:
+    def __init__(self):
+        self.data = {}
+
+    def put(self, address, raw):
+        for i, b in enumerate(raw):
+            self.data[address + i] = b
+
+    def get(self, address, size):
+        return bytes(self.data.get(address + i, 0) for i in range(size))
+
+
+class FakeLive:
+    ACTOR_TYPES = (59, 60)
+
+    def __init__(self, memory, refs, classes=None):
+        self.memory, self.refs, self.classes = memory, refs, classes or {}
+        self.calls = []
+        self.next_scratch = 0x90000
+        self.on_call = {}
+
+    def ready(self):
+        return True
+
+    def resolve(self, ref):
+        if ref not in self.refs:
+            raise ConvError('REF_NOT_FOUND', 'no %s' % ref)
+        return {'ptr': self.refs[ref], 'formId': '0x%08X' % (0x1000 + self.refs[ref] // 0x1000)}
+
+    def u32s(self, addresses):
+        return [struct.unpack('<I', self.memory.get(a, 4))[0] for a in addresses]
+
+    def reads(self, spans):
+        return [self.memory.get(a, n) for a, n in spans]
+
+    def rtti(self, ptrs):
+        return {p: {'class': self.classes.get(p)} for p in ptrs if p}
+
+    def form_ids(self, ptrs):
+        return [{'formId': '0x%08X' % p, 'ptr': '0x%08X' % p} if p else None for p in ptrs]
+
+    def scratch(self, data):
+        address, self.next_scratch = self.next_scratch, self.next_scratch + 0x20
+        self.memory.put(address, data)
+        return address
+
+    def engine_call(self, address, this, args, ret, conv, allow):
+        a = int(address, 16)
+        self.calls.append((a, this, [x['value'] for x in args], conv))
+        return self.on_call[a](this, [x['value'] for x in args])
+
+
+def u32(v):
+    return struct.pack('<I', v)
+
+
+def info(layer, part=0, group=0, flags=0):
+    return layer | (part << 8) | flags | (group << 16)
+
+
+# ------------------------------------------------------------------ the rules
+class BhkRuleTests(unittest.TestCase):
+    def setUp(self):
+        self.layers = [0] * 128
+        self.parts = [0] * 32
+        self.layers[4] = 1 << 1                     # clutter collides with static
+        self.parts[3] = 1 << 5
+
+    def rule(self, a, b):
+        return bhk_rule(a, b, self.layers, self.parts)[:2]
+
+    def test_no_collision_flag_wins_except_for_layer_40(self):
+        self.assertEqual(self.rule(info(4, group=1, flags=0x4000), info(1, group=2)), (False, 'no_collision_flag'))
+        self.assertEqual(self.rule(info(4, group=1), info(1, group=2, flags=0x4000)), (False, 'no_collision_flag'))
+        self.assertEqual(self.rule(info(40, flags=0x4000), info(1, group=2))[1], 'group_zero')
+
+    def test_group_zero_collides_with_anything(self):
+        self.assertEqual(self.rule(info(4), info(12, group=3)), (True, 'group_zero'))
+
+    def test_layer_table_for_different_groups(self):
+        self.assertEqual(self.rule(info(4, group=1), info(1, group=2)), (True, 'layer_table'))
+        self.assertEqual(self.rule(info(1, group=1), info(4, group=2)), (False, 'layer_table'))   # row of A only
+
+    def test_layer_b_of_64_or_more_never_passes(self):
+        self.layers[4] = (1 << 64) - 1
+        self.assertEqual(self.rule(info(4, group=1), info(70, group=2)), (False, 'layer_table'))
+
+    def test_bipeds(self):
+        self.assertEqual(self.rule(info(8, 3, 7), info(8, 5, 8)), (False, 'biped_other_group'))
+        self.assertEqual(self.rule(info(8, 3, 7), info(8, 5, 7)), (True, 'biped_part_table'))
+        self.assertEqual(self.rule(info(8, 3, 7), info(8, 4, 7)), (False, 'biped_part_table'))
+        # same group, biped against dead biped: the part table
+        self.assertEqual(self.rule(info(8, 3, 7), info(29, 5, 7)), (True, 'biped_part_table'))
+
+    def test_same_group_not_biped_never_collides(self):
+        self.assertEqual(self.rule(info(4, group=5), info(1, group=5)), (False, 'same_group'))
+
+    def test_linked_parts(self):
+        self.assertEqual(self.rule(info(4, 2, 5, 0x8000), info(1, 3, 5, 0x8000)), (False, 'linked_parts'))
+        self.assertEqual(self.rule(info(4, 2, 5, 0x8000), info(1, 5, 5, 0x8000)), (True, 'linked_parts'))
+        self.assertEqual(self.rule(info(1, 2, 5, 0x8000), info(4, 5, 5, 0x8000)), (False, 'linked_layer_table'))
+
+
+class GroupFilterRuleTests(unittest.TestCase):
+    def test_steps(self):
+        masks = [0] * 32
+        masks[4] = 1 << 1
+        self.assertEqual(group_filter_rule(4, 1, masks)[:2], (True, 'layer_table'))
+        self.assertEqual(group_filter_rule(1, 4, masks)[:2], (False, 'layer_table'))
+        a = (9 << 16) | (2 << 5) | (3 << 10)
+        b = (9 << 16) | (3 << 5)
+        self.assertEqual(group_filter_rule(a, b, masks)[:2], (False, 'subsystem_veto'))
+        self.assertEqual(group_filter_rule((9 << 16) | (2 << 5), (9 << 16) | (3 << 5), masks)[:2], (True, 'same_group'))
+
+    def test_decode(self):
+        d = decode(info(8, 4, 0x1234, 0x8000))
+        self.assertEqual((d['layer'], d['layerName'], d['part'], d['group'], d['linked'], d['noCollision']),
+                         (8, 'biped', 4, 0x1234, True, False))
+
+
+# ------------------------------------------------------------------ collide
+A, B, WORLD, FILTER = 0x10000, 0x20000, 0x30000, 0x31000
+
+
+def body_memory(m, ref, base, filter_info, world=WORLD):
+    loaded, root, col, bhk, hkp = base + 0x100, base + 0x200, base + 0x300, base + 0x400, base + 0x500
+    for at, v in ((ref + 0x64, loaded), (loaded + 0x14, root), (root + 0x1C, col), (col + 0x10, bhk),
+                  (bhk + 0x08, hkp), (hkp + 0x08, world), (hkp + 0x2C, filter_info)):
+        m.put(at, u32(v))
+    return hkp
+
+
+class CollideTests(unittest.TestCase):
+    def make(self, cls='bhkCollisionFilter'):
+        m = Memory()
+        body_memory(m, A, 0x40000, info(4, group=1))
+        body_memory(m, B, 0x50000, info(1, group=2))
+        m.put(WORLD + 0x7C, u32(FILTER))
+        m.put(fnv_havok.LAYER_MASKS + 4 * 8, struct.pack('<Q', 1 << 1))
+        m.put(FILTER + 0x34 + 4 * 4, u32(1 << 1))
+        live = FakeLive(m, {'a': A, 'b': B}, {FILTER: cls})
+        live.on_call[fnv_havok.COLLIDE_RULE] = lambda this, args: {'eax': '00000001'}
+
+        def group(this, args):
+            m.put(args[0], b'\x01')
+            return {'eax': '%08X' % args[0]}
+        live.on_call[fnv_havok.GROUP_FILTER_RULE] = group
+        return live
+
+    def test_bhk_filter_without_allow_unproven_makes_no_call(self):
+        live = self.make()
+        out = HavokTools(live).collide('a', 'b')
+        self.assertEqual(list(out)[:2], ['verdict', 'reason'])
+        self.assertIs(out['collide'], True)
+        self.assertEqual(out['rule'], 'layer_table')
+        self.assertEqual(out['filterClass'], 'bhkCollisionFilter')
+        self.assertIsNone(out['engine'])
+        self.assertIn('allow_unproven', out['engineCheck'])
+        self.assertEqual(live.calls, [])
+        self.assertTrue(out['sameWorld'])
+
+    def test_cross_check_calls_the_cdecl_rule_once(self):
+        live = self.make()
+        out = HavokTools(live).collide('a', 'b', allow_unproven=True)
+        self.assertEqual(live.calls, [(fnv_havok.COLLIDE_RULE, None, [info(4, group=1), info(1, group=2)], 'cdecl')])
+        self.assertEqual(out['engineCheck'], 'agrees')
+
+    def test_a_disagreeing_engine_is_reported(self):
+        live = self.make()
+        live.on_call[fnv_havok.COLLIDE_RULE] = lambda this, args: {'eax': '00000100'}    # al = 0
+        out = HavokTools(live).collide('a', 'b', allow_unproven=True)
+        self.assertIs(out['engine'], False)
+        self.assertTrue(out['engineCheck'].startswith('DIFFERS'))
+
+    def test_group_filter_world_uses_the_havok_rule_and_its_thiscall(self):
+        live = self.make('hkpGroupFilter')
+        out = HavokTools(live).collide('a', 'b', allow_unproven=True)
+        self.assertIs(out['collide'], True)
+        call = live.calls[0]
+        self.assertEqual((call[0], call[1], call[3]), (fnv_havok.GROUP_FILTER_RULE, '0x%08X' % FILTER, 'thiscall'))
+        self.assertEqual(call[2][1:], [info(4, group=1), info(1, group=2)])
+        self.assertEqual(out['engineCheck'], 'agrees')
+
+    def test_unknown_filter_gives_null(self):
+        live = self.make('hkpNullCollisionFilter')
+        out = HavokTools(live).collide('a', 'b', allow_unproven=True)
+        self.assertIsNone(out['collide'])
+        self.assertEqual(live.calls, [])
+
+    def test_different_worlds_are_said(self):
+        live = self.make()
+        live.memory.put(0x50500 + 0x08, u32(0x77000))
+        out = HavokTools(live).collide('a', 'b')
+        self.assertFalse(out['sameWorld'])
+        self.assertIn('different Havok worlds', out['verdict'])
+
+    def test_an_actor_without_a_body_points_to_ragdoll(self):
+        live = self.make()
+        live.refs['npc'] = 0x60000
+        live.memory.put(0x60000 + 4, bytes([59]))
+        with self.assertRaises(ConvError) as e:
+            HavokTools(live).collide('npc', 'b')
+        self.assertEqual(e.exception.code, 'NO_BODY')
+        self.assertIn('ragdoll', str(e.exception))
+
+    def test_both_refs_are_needed(self):
+        with self.assertRaises(ConvError) as e:
+            HavokTools(self.make()).collide('a', None)
+        self.assertEqual(e.exception.code, 'BAD_ARGUMENTS')
+        self.assertIn('Next:', str(e.exception))
+
+
+# ------------------------------------------------------------------ world
+PLAYER, CELL, BHKW, HKPW, SIM, ISL1, ISL2 = 0x14000, 0x15000, 0x16000, 0x17000, 0x18000, 0x19000, 0x1A000
+
+
+class SteppingLive(FakeLive):
+    """Simulation time moves on every read of it."""
+    def reads(self, spans):
+        out = super().reads(spans)
+        for a, n in spans:
+            if a == SIM + 0x14:
+                t = struct.unpack('<f', self.memory.get(SIM + 0x14, 4))[0]
+                self.memory.put(SIM + 0x14, struct.pack('<f', t + 0.016))
+        return out
+
+
+class WorldTests(unittest.TestCase):
+    def make(self, cls=SteppingLive):
+        m = Memory()
+        m.put(PLAYER + 0x40, u32(CELL))
+        m.put(BHKW + 0x08, u32(HKPW))
+        m.put(BHKW + 0x15, b'\x01')
+        m.put(HKPW + 0x08, u32(SIM))
+        m.put(HKPW + 0x10, struct.pack('<3f', 0, 0, -9.8))
+        m.put(HKPW + 0x28, u32(0x1B000) + struct.pack('<i', 2))      # two active islands
+        m.put(0x1B000, u32(ISL1) + u32(ISL2))
+        m.put(ISL1 + 0x48, u32(0x1C000) + struct.pack('<i', 7))
+        m.put(ISL2 + 0x48, u32(0x1D000) + struct.pack('<i', 3))
+        m.put(HKPW + 0x8C, struct.pack('<i', 4))
+        m.put(HKPW + 0x7C, u32(FILTER))
+        live = cls(m, {'player': PLAYER}, {FILTER: 'bhkCollisionFilter', HKPW: 'ahkpWorld'})
+        live.on_call[fnv_havok.GET_BHK_WORLD] = lambda this, args: {'eax': '%08X' % BHKW}
+        return live
+
+    def test_reads_the_world(self):
+        live = self.make()
+        out = HavokTools(live).world(wait=0)
+        self.assertEqual(live.calls[0][:2], (fnv_havok.GET_BHK_WORLD, '0x%08X' % CELL))
+        self.assertIs(out['stepping'], True)
+        self.assertEqual(out['islands']['active'], {'count': 2, 'entities': 10, 'biggest': 7})
+        self.assertEqual(out['islands']['inactive'], {'count': 0, 'entities': 0, 'biggest': None})
+        self.assertEqual(out['pendingOperations'], 4)
+        self.assertIs(out['collisionEnabled'], True)
+        self.assertEqual(out['filterClass'], 'bhkCollisionFilter')
+        self.assertIsNone(out['memory'])
+        self.assertAlmostEqual(out['gravity'][2], round(-9.8 * HAVOK_TO_GAME, 2))
+
+    def test_a_still_world_does_not_step(self):
+        out = HavokTools(self.make(FakeLive)).world(wait=0)
+        self.assertIs(out['stepping'], False)
+
+    def test_no_world(self):
+        live = self.make()
+        live.on_call[fnv_havok.GET_BHK_WORLD] = lambda this, args: {'eax': '00000000'}
+        out = HavokTools(live).world(wait=0)
+        self.assertIsNone(out['world'])
+
+
+# ------------------------------------------------------------------ water
+class WaterTests(unittest.TestCase):
+    def make(self, height):
+        m = Memory()
+        m.put(PLAYER + 4, bytes([60]))
+        m.put(PLAYER + 0x30, struct.pack('<3f', 10, 20, 30))
+        m.put(PLAYER + 0x40, u32(CELL))
+        m.put(PLAYER + 0x64, u32(0x1E000))
+        m.put(0x1E000 + 4, struct.pack('<if', 1, 50.0))
+        m.put(PLAYER + 0x14D, b'\x01')
+        m.put(CELL + 0x24, b'\x02')
+        m.put(CELL + 0x2C, u32(0x1F000))                  # extra list head: type 3 water
+        m.put(0x1F000 + 4, bytes([3]) + bytes(3) + u32(0) + u32(0x22000))
+        live = FakeLive(m, {'player': PLAYER})
+        live.on_call[fnv_havok.GET_WATER_HEIGHT] = lambda this, args: {'result': height, 'eax': '0'}
+        return live
+
+    def test_a_reference_under_water(self):
+        live = self.make(50.0)
+        out = HavokTools(live).water('player')
+        call = live.calls[0]
+        self.assertEqual((call[0], call[1], call[3]), (fnv_havok.GET_WATER_HEIGHT, '0x%08X' % fnv_havok.TES_SINGLETON,
+                                                       'thiscall'))
+        self.assertEqual(call[2], [PLAYER + 0x30, CELL])          # the ref's own position, no heap block
+        self.assertEqual(out['surface'], 50.0)
+        self.assertEqual(out['depth'], 20.0)
+        self.assertIs(out['underwater'], True)
+        self.assertIs(out['swimming'], True)
+        self.assertEqual(out['underwaterCount'], 1)
+        self.assertIs(out['cellHasWater'], True)
+        self.assertEqual(out['cellWater'], '0x00022000')
+
+    def test_no_water_at_a_point(self):
+        live = self.make(-3.4028234663852886e+38)
+        out = HavokTools(live).water(position=[1, 2, 3])
+        self.assertEqual(live.calls[0][2][1], 0)                 # no cell: the engine finds it
+        self.assertIsNone(out['surface'])
+        self.assertIsNone(out['depth'])
+        self.assertIsNone(out['underwater'])
+
+    def test_needs_a_point(self):
+        with self.assertRaises(ConvError):
+            HavokTools(self.make(0)).water()
+        with self.assertRaises(ConvError):
+            HavokTools(self.make(0)).water(position=[1, 2])
+
+
+# ------------------------------------------------------------------ ragdoll
+NPC, CTRL, INST, SKEL = 0x100000, 0x110000, 0x120000, 0x130000
+BODIES, CONS, BONEMAP, BONES = 0x140000, 0x150000, 0x160000, 0x170000
+B0, B1, C0, RD = 0x180000, 0x181000, 0x190000, 0x1A0000
+
+
+class RagdollTests(unittest.TestCase):
+    def make(self, inst_class='hkaRagdollInstance', atoms_ok=True):
+        m = Memory()
+        m.put(NPC + 4, bytes([59]))
+        m.put(NPC + 0xAC, u32(CTRL))
+        m.put(CTRL + 0x41, b'\x01')
+        m.put(CTRL + 0x48, u32(INST))
+        m.put(CTRL + 0x220, b'\x01')
+        m.put(INST + 0x08, u32(BODIES) + struct.pack('<i', 2))
+        m.put(INST + 0x14, u32(CONS) + struct.pack('<i', 1))
+        m.put(INST + 0x20, u32(BONEMAP) + struct.pack('<i', 3))
+        m.put(INST + 0x2C, u32(SKEL))
+        m.put(SKEL + 0x18, u32(BONES) + struct.pack('<i', 3))
+        names = (0x171000, 0x171100, 0x171200)
+        for i, (p, text) in enumerate(zip(names, (b'Bip01 Root', b'Bip01 Pelvis', b'Bip01 Spine'))):
+            m.put(BONES + 8 * i, u32(p))
+            m.put(p, text + b'\0')
+        m.put(BONEMAP, struct.pack('<3i', -1, 0, 1))
+        m.put(BODIES, u32(B0) + u32(B1))
+        for b, layer, part in ((B0, 8, 1), (B1, 8, 2)):
+            m.put(b + 0x2C, u32(info(layer, part, 9)))
+            m.put(b + 0xE8, bytes([1]))
+        m.put(B0 + 0x1B0, struct.pack('<3f', 1, 0, 0))
+        m.put(CONS, u32(C0))
+        m.put(C0 + 0x0C, u32(RD))
+        m.put(C0 + 0x14, u32(B0) + u32(B1))
+        base = RD + fnv_havok.RAGDOLL_ATOMS
+        if atoms_ok:
+            m.put(base + 0xEC, struct.pack('<HBB', 15, 1, 0) + bytes(4) + struct.pack('<2f', -0.5, 0.5))
+            m.put(base + 0x100, struct.pack('<HBB', 16, 1, 0) + bytes(4) + struct.pack('<2f', 0.0, 1.0))
+        m.put(base + 0x114, struct.pack('<HBB', 16, 1, 0) + bytes(4) + struct.pack('<2f', -0.2, 0.3))
+        return FakeLive(m, {'npc': NPC}, {CTRL: 'bhkRagdollController', INST: inst_class,
+                                         RD: 'hkpRagdollConstraintData'})
+
+    def test_bodies_and_limits(self):
+        out = HavokTools(self.make()).ragdoll('npc')
+        self.assertEqual(list(out)[:2], ['verdict', 'reason'])
+        self.assertIs(out['controller']['ragdollAnim'], True)
+        self.assertIs(out['controller']['footIK'], True)
+        bodies = out['bodies']
+        self.assertEqual((bodies['total'], bodies['count']), (2, 2))
+        self.assertEqual([b['bone'] for b in bodies['rows']], ['Bip01 Pelvis', 'Bip01 Spine'])
+        self.assertEqual([b['part'] for b in bodies['rows']], [1, 2])
+        self.assertEqual(bodies['rows'][0]['motion'], 'dynamic')
+        self.assertAlmostEqual(bodies['rows'][0]['speed'], round(HAVOK_TO_GAME, 1))
+        con = out['constraints']['rows'][0]
+        self.assertEqual(con['bodies'], [0, 1])
+        self.assertEqual(con['type'], 'hkpRagdollConstraintData')
+        self.assertEqual(con['twist'], {'enabled': True, 'min': round(math.degrees(-0.5), 1),
+                                        'max': round(math.degrees(0.5), 1)})
+        self.assertEqual(con['cone']['max'], round(math.degrees(1.0), 1))
+        self.assertEqual(con['plane']['min'], round(math.degrees(-0.2), 1))
+
+    def test_a_wrong_atom_offset_gives_null_not_a_wrong_angle(self):
+        con = HavokTools(self.make(atoms_ok=False)).ragdoll('npc')['constraints']['rows'][0]
+        self.assertIsNone(con['twist'])
+        self.assertIsNone(con['cone'])
+        self.assertIsNotNone(con['plane'])
+
+    def test_an_unchecked_instance_is_not_read(self):
+        out = HavokTools(self.make(inst_class='SomethingElse')).ragdoll('npc')
+        self.assertIsNone(out['instance'])
+        self.assertEqual(out['bodies']['total'], 0)
+
+    def test_no_controller(self):
+        live = self.make()
+        live.memory.put(NPC + 0xAC, u32(0))
+        out = HavokTools(live).ragdoll('npc')
+        self.assertIsNone(out['controller'])
+
+    def test_not_an_actor(self):
+        live = self.make()
+        live.memory.put(NPC + 4, bytes([31]))
+        with self.assertRaises(ConvError) as e:
+            HavokTools(live).ragdoll('npc')
+        self.assertEqual(e.exception.code, 'NOT_AN_ACTOR')
+
+    def test_hinge_limit_found_by_atom_type(self):
+        live = self.make()
+        hinge = 0x1B0000
+        live.memory.put(C0 + 0x0C, u32(hinge))
+        live.classes[hinge] = 'hkpLimitedHingeConstraintData'
+        live.memory.put(hinge + 0x10 + 0x9C, struct.pack('<HBB', 14, 1, 0) + struct.pack('<2f', -1.0, 0.25))
+        con = HavokTools(live).ragdoll('npc')['constraints']['rows'][0]
+        self.assertEqual(con['hinge'], {'enabled': True, 'min': round(math.degrees(-1.0), 1),
+                                        'max': round(math.degrees(0.25), 1)})
+
+
+class DispatchTests(unittest.TestCase):
+    def test_physics_tools_routes_the_new_actions(self):
+        live = RagdollTests().make()
+        out = PhysicsTools(live).run('ragdoll', ref='npc')
+        self.assertEqual(out['bodies']['total'], 2)
+
+    def test_unknown_action_lists_the_new_ones(self):
+        with self.assertRaises(ConvError) as e:
+            PhysicsTools(FakeLive(Memory(), {})).run('nope', ref='x')
+        self.assertIn('ragdoll', str(e.exception))
+
+
+if __name__ == '__main__':
+    unittest.main()
