@@ -1007,7 +1007,7 @@ class LiveService:
         v = self.values(['IsModLoaded %s' % name, 'GetModIndex %s' % name])
         loaded = bool(v[0])
         return {'plugin': plugin, 'loaded': loaded, 'index': '%02X' % int(v[1]) if loaded and v[1] is not None else None,
-                'formIdPrefix': ('%02X' % int(v[1])) if loaded else None}
+                'formIdPrefix': ('%02X' % int(v[1])) if loaded and v[1] is not None else None}
 
     def events(self, since=0):
         """The companion's events after `since`, oldest first, at most 200: `next` is the since for the rest."""
@@ -1382,6 +1382,8 @@ class LiveService:
             this_ptr = int(this, 16) if isinstance(this, str) and this.lower().startswith('0x') else self.resolve(str(this))['ptr']
         for arg in args or []:
             kind, value = (arg.get('type', 'int'), arg.get('value')) if isinstance(arg, dict) else ('int', arg)
+            if value is None:
+                raise ValueError('Argument %r has no value: give each argument as a number or {"type": ..., "value": ...}' % (arg,))
             if kind == 'bool':      # bug hunt 2026-11-18: the text "true" or "false" was not a number
                 words.append(int(as_bool('value', value)))
             elif kind in ('int', 'uint'):

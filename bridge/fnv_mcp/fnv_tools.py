@@ -788,7 +788,7 @@ def warm_up(project, delay=WARM_UP_DELAY):
     has the editor tools. A map that does not load is left for the first tool call to report."""
     import logging
     import threading
-    if not {'game', 'naming'} & set(project.active_toolsets()):
+    if not {'game', 'naming', 'core'} & set(project.active_toolsets()):
         return None
     try:
         paths = fnv_engine.default_paths(project)

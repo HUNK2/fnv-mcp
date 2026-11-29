@@ -1912,7 +1912,7 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         measured accuracy of each method (PROOF 4.1). fnvsym's `python -m namer.runtime2` turns it into evidence.
         With nothing recorded yet it writes no file (changed: false, exported: 0). path: a .json file under
         fnvsym/traces or <state>/traces; an existing file only when it is a trace (else BAD_PATH)."""
-        return await invoke('fnv_name_export', lambda: fnvsym_root() and naming.export(path))
+        return await invoke('fnv_name_export', lambda: fnvsym_root() and naming.export(path), 'control')
 
     @server.tool(annotations=act)
     async def fnv_field_watch(action: Literal['find', 'watch'] = 'watch', ref: str | None = None,
