@@ -136,6 +136,16 @@ ACTION_PARAMS = {
         'steps': {'steps', 'name', 'start', 'plugins', 'setup', 'teardown', 'deterministic', 'repeat',
                   'timeout_seconds', 'relaunch_on_crash'},
     }},
+    'fnv_pathing': {'actions': {
+        'actor': {'actor'},
+        # ---- task 1 (nt-path-read) ----
+        'navmesh': {'position', 'ref', 'radius', 'limit', 'offset'},
+        'scan': {'radius', 'wait', 'limit', 'offset'},
+        'door': {'ref'},
+        'virtual': {'actor'},
+        'obstacles': {'ref', 'allow_unproven', 'limit', 'offset'},
+        # ---- end task 1 ----
+    }},
 }
 
 

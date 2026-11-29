@@ -24,7 +24,7 @@ from fnv_mcp.server import make_server, toolset_list  # noqa: E402
 from fnv_mcp.toolsets import ALWAYS, CORE_TOOLS, registered  # noqa: E402
 
 BEFORE = 231716          # characters at dc21098, the start of the tool quality pass
-BUDGET = 221500          # 221,081 measured with fnv_shader (12 actions, schema limits kept), plus 0.2%; was 219500 (the 5% floor had 16 characters of headroom)
+BUDGET = 222350          # 222,323 measured with the task 1 pathing actions (fnv_pathing 6 actions, render and warnings presets), after trims; was 221500: 221,081 measured with fnv_shader (12 actions, schema limits kept), plus 0.2%; was 219500 (the 5% floor had 16 characters of headroom)
 CORE_BUDGET = 55800      # the core list of 29: 55,248 measured 2026-11-21 (six engine-loop tools added), about 13,900 tokens
 
 
