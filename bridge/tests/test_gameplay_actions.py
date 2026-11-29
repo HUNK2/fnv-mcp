@@ -223,6 +223,36 @@ class CensusTests(Base):
         self.assertEqual(out['total'], 3)
 
 
+    def _one_level(self, actors):
+        array = self.m.alloc(0x40)
+        for i, p in enumerate(actors):
+            proc = self.m.alloc(0x40)
+            self.m.word(p + 0x68, proc)
+            self.m.word(proc + 0x28, 0)
+            self.m.word(array + 4 * i, p)
+        self.m.word(g.PROCESS_LISTS + 8, array)
+        for k in range(4):
+            self.m.word(g.PROCESS_LISTS + 0x14 + 4 * k, 0 if k == 0 else len(actors))
+            self.m.word(g.PROCESS_LISTS + 0x24 + 4 * k, len(actors))
+
+    def test_empty_alive_list_gives_null_not_false(self):
+        # Live check 2026-11-30: after a coc start the alive list (+0x80) is empty; it is rebuilt only on a save load.
+        a = self.m.actor(0x100, name='Doc')
+        self._one_level([a])
+        self.m.slist(g.PROCESS_LISTS + 0x80, [])
+        out = self.t.census()
+        self.assertIsNone(out['rows'][0]['inAliveList'])
+        self.assertEqual(out['aliveListCount'], 0)
+
+    def test_why_for_the_player_and_a_non_actor(self):
+        a = self.m.actor(0x100, name='Doc')
+        self._one_level([a])
+        self.m.slist(g.PROCESS_LISTS + 0x80, [])
+        self.agent.live.refs['player'] = self.m.actor(0x14, cls='PlayerCharacter', name='Player')
+        self.agent.live.refs['floor'] = self.m.form(0x500, cls='TESObjectREFR', name='Floor')
+        self.assertIn('player is updated on its own', self.t.census('player')['ref']['why'])
+        self.assertIn('Not an actor', self.t.census('floor')['ref']['why'])
+
 class CrimeTests(Base):
     def crime(self, kind, criminal, target, witnesses, reported, guards):
         c = self.m.alloc(0x40)
@@ -345,6 +375,18 @@ class SystemsTests(Base):
         self.assertEqual(out['verdict'], '1 challenges, 1 completed')
 
 
+    def test_challenge_types_scripted_and_unknown(self):
+        # Live check 2026-11-30: 50 DLC challenges have type 13 (scripted); they showed null before.
+        dh = self.handler()
+        cs = []
+        for k, t in enumerate((13, 12, 40)):
+            c = self.m.form(0x2000 + k, cls='TESChallenge', name='Ch%d' % k)
+            self.m.put(c + 0x54, struct.pack('<iiHHi', t, 1, 0, 0, 1))
+            self.m.put(c + 0x6C, struct.pack('<ii', 0, 0))
+            cs.append(c)
+        self.m.slist(dh + 0x98, cs)
+        self.assertEqual([r['type'] for r in self.t.challenges()['rows']], ['scripted', 'craft using an item', 40])
+
 class EffectsLogTests(Base):
     def test_start_filters_on_the_target_and_stop_removes_both(self):
         npc = self.m.actor(0x100, name='Doc')
@@ -390,6 +432,37 @@ class EffectsLogTests(Base):
         self.assertEqual(refused['requestedMagnitude'], 5.0)
         self.assertEqual(out['rows'][1]['outcome'], 'stacked')
 
+    def test_poison_item_effects_all_use_poison_resist_and_item_is_the_form(self):
+        # Live check 2026-11-30: PoisonResist 100 refused all three effects of BarkScorpionPoison, two of them with no
+        # resist value; and the item argument is a MagicItem subobject (a stimpak named 01011900 without the offset).
+        npc = self.m.actor(0x100, name='Doc')
+        spell = self.m.form(0x300, cls='SpellItem', name='BarkScorpionPoison')
+        sub = spell + 0x18
+        mgef = self.m.form(0x400, cls='EffectSetting', name='ReducePerception')
+        self.m.put(mgef + 0x58, struct.pack('<I', 0) + b'\0' * 12 + struct.pack('<i', -1))   # not hostile, no resist
+        item = self.m.alloc(0x18)
+        self.m.word(item + 0x14, mgef)
+        self.m.values[('GetAV PoisonResist', npc)] = 100.0
+        orig_rtti = self.agent.live.rtti
+        self.agent.live.rtti = lambda ps: {**orig_rtti(ps), **({sub: {'class': 'SpellItem', 'subobjectOffset': 0x18}}
+                                                                if sub in ps else {})}
+        snap = bytearray(0x48)
+        struct.pack_into('<I', snap, 0x0C, item)
+        struct.pack_into('<I', snap, 0x2C, 5)
+        self.agent.link.hooks = [{'id': 1, 'label': g.FX_LABELS[0], 'seqAddress': '0x10', 'target': '0x0'},
+                                 {'id': 2, 'label': g.FX_LABELS[1], 'seqAddress': '0x14', 'target': '0x0'}]
+        self.m.word(0x10, 2)
+        self.m.word(0x14, 0)
+        self.agent.deep.recs = {g.FX_LABELS[0]: [record(1, npc + 0x94, [0, sub, 0x5000], 0, bytes(snap), frame=5),
+                                                 record(2, npc + 0x94, [0, sub, 0x5000], 0, bytes(snap), frame=5)],
+                                g.FX_LABELS[1]: []}
+        out = self.t.effects_log('read', limit=1)
+        row = out['rows'][0]
+        self.assertEqual(row['item']['formId'], '00000300')
+        self.assertEqual(row['resist'], {'actorValue': 'PoisonResist', 'valueNow': 100.0})
+        self.assertIn('Fully resisted', row['reason'])
+        self.assertTrue(out['verdict'].startswith('2 effect attempts'))
+
     def test_read_without_start_says_what_to_do(self):
         with self.assertRaises(LiveError) as ctx:
             self.t.effects_log('read')
@@ -404,7 +477,9 @@ class EffectsLogTests(Base):
 
 
 class CombatPlanTests(Base):
-    def test_read_groups_expansions_by_planner_and_owner(self):
+    def test_read_groups_expansions_by_planner_without_owner(self):
+        # Live check 2026-11-30: the planner is a temporary object; its +0x2058 owner is stale by read time, so rows
+        # carry no actor (and nothing reads +0x2058).
         npc = self.m.actor(0x100, name='Raider')
         ctrl = self.m.alloc(0x200)
         self.m.classes[ctrl] = 'CombatController'
@@ -419,7 +494,8 @@ class CombatPlanTests(Base):
                                                record(3, planner, [0x7000, 0x7100], 1, cost, kind=1)]}
         out = self.t.combat_plan('read')
         row = out['rows'][0]
-        self.assertEqual(row['actor']['formId'], '00000100')
+        self.assertIsNone(row['actor'])
+        self.assertIn('planning call', out['actorReason'])
         self.assertEqual((row['nodesExpanded'], row['deadEnds'], row['cheapestCost'], row['highestCost']), (2, 1, 2.5, 9.0))
         self.assertEqual(out['verdict'], '1 planners searched, 2 nodes expanded, 1 dead ends')
 

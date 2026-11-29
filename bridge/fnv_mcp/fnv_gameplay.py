@@ -3,7 +3,7 @@ combat planner, follower barks, the combat threat map, the process-list census a
 
 Each action is a new action on an existing tool:
   fnv_effects log               hooks MagicTarget::AddActiveEffect and StackActiveEffect (observe only)
-  fnv_systems reputation        TESReputation fame/infamy and the engine's own rank (GetReputationLevel, proven)
+  fnv_systems reputation        TESReputation fame/infamy and the rank rule of GetReputationLevel (re-done in Python)
   fnv_systems challenges|stats  TESChallenge progress and the 43 misc stats
   fnv_reaction crimes           the five crime lists of ProcessLists, witnesses, reported, guards responding
   fnv_combat plan               hooks CombatPlanner ExpandNode (observe only)
@@ -56,7 +56,8 @@ CRIME_TYPES = ('steal', 'pickpocket', 'trespass', 'attack', 'murder')
 SPELL_TYPES = ('spell', 'disease', 'power', 'lesser power', 'ability', 'poison', 'enchantment', 'potion',
                'ingredient', 'leveled spell', 'addiction')
 CHALLENGE_TYPES = ('kill from a list', 'kill a specific form', 'kill a category', 'hit', 'discover', 'use an item',
-                   'acquire', 'skill', 'damage', 'use an item from a list', 'acquire from a list', 'misc stat')
+                   'acquire', 'skill', 'damage', 'use an item from a list', 'acquire from a list', 'misc stat',
+                   'craft using an item', 'scripted')
 REPUTATION_RANKS = ('none', 'low', 'medium', 'high')
 STRATEGIES = ('fall back', 'advance', 'flank', 'ambush')
 VATS_MODES = ('none', 'target select', 'menu', 'scan', 'playback')
@@ -177,9 +178,11 @@ class GameplayTools(EngineAITools):
         counts = {}
         for r in rows:
             counts[r['outcome']] = counts.get(r['outcome'], 0) + 1
+        attempts = len(rows)
         rows = rows[-int(limit):]
         refused = counts.get('refused', 0)
-        return verdict('%d effect attempts: %s' % (len(rows), ', '.join('%d %s' % (v, k) for k, v in sorted(counts.items())) or 'none'),
+        summary = ', '.join('%d %s' % (v, k) for k, v in sorted(counts.items())) or 'none'
+        return verdict('%d effect attempts: %s' % (attempts, summary),
                        ('%d refused: each row names the likely branch of AddActiveEffect.' % refused) if refused else
                        'Every attempt was added or stacked.' if rows else 'No effect reached a target since the last read.',
                        lost=lost_a + lost_s, counts=counts, **page(rows, limit=limit),
@@ -213,8 +216,13 @@ class GameplayTools(EngineAITools):
         targets = {e['target']: self._owner(e['target'], 0x94) for e in entries}
         casters = {e['caster']: self._owner(e['caster'], 0x88) for e in entries}
         source = {struct.unpack_from('<I', e['snap'], 0x3C)[0] for e in entries}
+        # The item argument is a MagicItem subobject of its form (AlchemyItem, SpellItem...): RTTI gives the offset
+        # back to the TESForm, as fnv_effects list does (live check 2026-11-30: without it a stimpak named 01011900).
+        item_ptrs = sorted({e['item'] for e in entries} - {0})
+        item_info = self.live.rtti(item_ptrs) if item_ptrs else {}
+        item_form = {p: p - ((item_info.get(p) or {}).get('subobjectOffset') or 0) for p in item_ptrs}
         names = self._names(list((set(targets.values()) | set(casters.values()) | mgefs | source |
-                                  {e['item'] for e in entries}) - {None, 0}))
+                                  set(item_form.values())) - {None, 0}))
         resist_cache = {}
         rows = []
         for e in entries:
@@ -227,16 +235,27 @@ class GameplayTools(EngineAITools):
             resist_av = struct.unpack_from('<i', mraw, 0x10)[0] if mraw else None
             resist_name = ACTOR_VALUES[resist_av] if isinstance(resist_av, int) and 0 <= resist_av < len(ACTOR_VALUES) else None
             actor = targets.get(e['target'])
-            resist = None
-            if actor and resist_name:
-                key = (actor, resist_name)
-                if key not in resist_cache:
-                    resist_cache[key] = (self.live.values(['GetAV %s' % resist_name], actor) or [None])[0]
-                resist = resist_cache[key]
             spell_type = struct.unpack_from('<I', s, 0x2C)[0]
+
+            def av_now(av_name):
+                key = (actor, av_name)
+                if key not in resist_cache:
+                    resist_cache[key] = (self.live.values(['GetAV %s' % av_name], actor) or [None])[0]
+                return resist_cache[key]
+            resist = None
+            if actor and spell_type == 5:
+                # The actor's GetEffectiveness (0x008C40E0, decomp) resists every effect of a poison item with
+                # PoisonResist (actor value 19); the effect's own resist value counts only while that is 0. Live check
+                # 2026-11-30: PoisonResist 100 refused all three effects of BarkScorpionPoison, two of them with no
+                # resist value of their own.
+                poison = av_now('PoisonResist')
+                if poison or not resist_name:
+                    resist_name, resist = 'PoisonResist', poison
+            if actor and resist_name and resist is None:
+                resist = av_now(resist_name)
             row = {'frame': e['frame'], 'call': 'AddActiveEffect' if e['kind'] == 'add' else 'StackActiveEffect',
                    'target': names(actor) if actor else None, 'caster': names(casters.get(e['caster'])),
-                   'item': names(e['item']), 'itemType': _name(SPELL_TYPES, spell_type),
+                   'item': names(item_form.get(e['item'])), 'itemType': _name(SPELL_TYPES, spell_type),
                    'effect': names(mgef) if mgef else None,
                    'requestedMagnitude': _r(_f(struct.unpack_from('<I', s, 0x1C)[0]), 3),
                    'requestedDuration': _r(_f(struct.unpack_from('<I', s, 0x20)[0]), 3),
@@ -330,7 +349,7 @@ class GameplayTools(EngineAITools):
             progress, pflags, one, two = struct.unpack_from('<iiII', raw, 0x18)
             info = names(p) or {}
             rows.append({'challenge': info.get('formId'), 'editorId': info.get('editorId'), 'name': info.get('name'),
-                         'type': _name(CHALLENGE_TYPES, ctype), 'progress': progress, 'threshold': threshold,
+                         'type': _name(CHALLENGE_TYPES, ctype) or ctype, 'progress': progress, 'threshold': threshold,
                          'completed': bool(pflags & 2), 'interval': interval, 'flags': '0x%04X' % flags,
                          '_one': one, '_two': two})
         if name:
@@ -457,11 +476,16 @@ class GameplayTools(EngineAITools):
     def combat_plan(self, mode='read', actor=None, limit=50):
         self.live.in_game()
         if mode == 'stop':
-            removed = 0
+            removed = failed = 0
             for h in self.agent.deep.hooks():
-                if h['label'] == PLAN_LABEL and self._unhook(h):
-                    removed += 1
-            return verdict('Combat planner log stopped', 'The hook on ExpandNode is removed.', stopped=removed)
+                if h['label'] == PLAN_LABEL:
+                    if self._unhook(h):
+                        removed += 1
+                    else:
+                        failed += 1
+            return verdict('Combat planner log stopped', 'The hook on ExpandNode is removed.' if not failed else
+                           'Next: fnv_hooks action=remove for the %s hook left behind.' % PLAN_LABEL,
+                           stopped=removed, failed=failed)
         if mode == 'start':
             h = self._hook(EXPAND_NODE, PLAN_LABEL, 2, deref=(SEL_ARG[0], 0), snap=(SEL_ARG[0], 12))
             self._plan_since = self._seq(h)
@@ -488,22 +512,15 @@ class GameplayTools(EngineAITools):
             if math.isfinite(cost):
                 p['costs'].append(cost)
             p['frames'].add(r[22])
-        owners = dict(zip(planners, self.live.u32s([pl + 0x2058 for pl in planners]))) if planners else {}
-        classes = self.live.rtti([o for o in owners.values() if o]) if owners else {}
-        owner_actor = {}
-        for pl, o in owners.items():
-            cls = (classes.get(o) or {}).get('class') if o else None
-            owner_actor[pl] = (self._ptr(o + 0xBC) if cls == 'CombatController' else None, cls)
+        # The planner is a short-lived object of the controller's planning call (decomp combatcontroller.cpp
+        # FUN_0097fb80 builds it on the stack and FUN_00994bd0 sets its owner +0x2058 for that call): by read time its
+        # memory holds other data (live check 2026-11-30: +0x2058 read 0x3F34D5F9, no class). The hook records words
+        # at its argument pointers only, so it cannot keep the owner; rows are not attributed to an actor.
         focus = self._ref(actor) if actor else None
-        focus_ctrl = self._eax(GET_COMBAT_CONTROLLER, focus['ptr']) if focus and focus['class'] in ACTOR_CLASSES[:3] else None
-        names = self._names([a for a, _ in owner_actor.values() if a])
         rows = []
         for pl, p in planners.items():
-            a, cls = owner_actor.get(pl, (None, None))
-            if focus and not (a == focus['ptr'] or (focus_ctrl and owners.get(pl) == focus_ctrl)):
-                continue
             costs = p['costs']
-            rows.append({'planner': '0x%08X' % pl, 'actor': names(a) if a else None, 'ownerClass': cls,
+            rows.append({'planner': '0x%08X' % pl, 'actor': None,
                          'nodesExpanded': p['expanded'], 'deadEnds': p['deadEnds'],
                          'frames': len(p['frames']), 'cheapestCost': _r(min(costs), 3) if costs else None,
                          'highestCost': _r(max(costs), 3) if costs else None})
@@ -516,11 +533,14 @@ class GameplayTools(EngineAITools):
             len(rows), sum(r['nodesExpanded'] for r in rows), sum(r['deadEnds'] for r in rows)),
             'Each ExpandNode call is one plan node the planner expanded (its cost so far is the node cost); a dead '
             'end means one of the node\'s goal conditions had no valid action. The candidate actions and their '
-            'costs are built in scratch memory during the call and are not recorded by this version.',
-            lost=lost, **page(rows, limit=limit),
+            'costs are built in scratch memory during the call and are not recorded by this version. Rows are not '
+            'attributed to an actor: the planner is a temporary object of one planning call, gone by read time, so '
+            'its owner cannot be read; with actor, currentPlan is the plan of that actor now and the rows are all '
+            'searches.',
+            lost=lost, actorReason='Not recorded: the planner owner (+0x2058) lives only during the planning call.',
+            **page(rows, limit=limit),
             uses=['CombatPlanner ExpandNode 0x009950C0 (class proven, decomp name; hooked, never called)',
-                  'plan node: cost +0x00, user data +0x08 (decomp combatplanner.cpp); planner owner +0x2058',
-                  'CombatController self +0xBC (fnv_combat, checked in game)'],
+                  'plan node: cost +0x00, user data +0x08 (decomp combatplanner.cpp)'],
             live='pending: see docs/history/livecheck-nt-gameplay.md')
         if focus:
             out['currentPlan'] = state
@@ -701,14 +721,18 @@ class GameplayTools(EngineAITools):
                 continue
             rows.append({'actor': names(p), 'list': LEVELS[level],
                          'processLevel': _name(LEVELS, pt) if q and pt is not None else None,
-                         'inAliveList': p in alive, '_p': p})
+                         'inAliveList': (p in alive) if alive else None, '_p': p})
         out_ref = None
         if ref:
             r = self._ref(ref)
             mine = [row for row in rows if row['_p'] == r['ptr']]
             out_ref = {'actor': r['formId'], 'list': mine[0]['list'] if mine else None,
-                       'inAliveList': r['ptr'] in alive,
+                       'inAliveList': (r['ptr'] in alive) if alive else None,
                        'why': ('In the %s process list: it is updated at that level.' % mine[0]['list']) if mine else
+                              ('Not an actor (%s): only actors have a process.' % r['class'])
+                              if r['class'] not in ACTOR_CLASSES else
+                              'The player is updated on its own, outside the process lists (live check 2026-11-30).'
+                              if r['class'] == 'PlayerCharacter' else
                               'In no process list: the engine does not update it (unloaded cell, disabled, or not yet '
                               'given a process).'}
         for row in rows:
@@ -716,8 +740,10 @@ class GameplayTools(EngineAITools):
         out = verdict('%d actors in the process lists: %s' % (
             len(rows), ', '.join('%d %s' % (counts[n], n) for n in LEVELS)),
             'ProcessLists keeps one array of mobile objects with a [head, tail) range per level; high actors are '
-            'updated every frame, lower levels less often.',
-            counts=counts, **page(rows, limit=limit, offset=offset),
+            'updated every frame, lower levels less often. inAliveList is null while the alive actor list is '
+            'empty: it is rebuilt only when a save loads (CalculateAliveActorList from InitLoadGame), so after a coc '
+            'start it stays empty.',
+            counts=counts, aliveListCount=len(alive), **page(rows, limit=limit, offset=offset),
             uses=['ProcessLists 0x011E0E80: object array base +0x08, head indices +0x14, tail indices +0x24 '
                   '(decomp processlists_ProcessArray.h; fnv_memory reads the same ranges)',
                   'alive actor list +0x80 (decomp ProcessLists::GetAliveActorList 0x0096E290)',
