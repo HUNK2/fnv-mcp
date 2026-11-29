@@ -64,6 +64,10 @@ static void inp_apply(void) {
         uint8_t down = 0x80;
         bool ok = true;
         if (!j->used) continue;
+        if (!j->frames_left) { /* (BUG-153) its last frame was applied at the previous poll and the game has read it since */
+            inp_release_job(j, globals);
+            continue;
+        }
         if (j->kind == INP_KEY) {
             ok = write_bytes(globals + INP_KEYS + j->code, &down, 1);
         } else if (j->kind == INP_BTN) {
@@ -83,7 +87,7 @@ static void inp_apply(void) {
             ok = inp_force && guard_invoke(&g, inp_force, &control, 1, globals, 0, false, &result) == 0;
         }
         if (!ok) return inp_fault("inject: a job failed; all jobs released");
-        if (--j->frames_left == 0) inp_release_job(j, globals);
+        j->frames_left--; /* released by the next apply, not now: the game reads the key after this poll */
     }
 }
 /* Called by fnvmcp_inp_wrap after every poll. */

@@ -231,7 +231,10 @@ static uint32_t hook_stop(Hook *h, uint32_t *fr) {
         }
     }
     StopOutcome out = {0, 0, 0, false, NULL};
-    int slot = stop_park(STOP_HOOK, h->id, h->target, (uint32_t)(uintptr_t)fr, 0, 0, h->act_aux, true, &out);
+    /* (BUG-150) act_aux is the pop byte count only for hold and skip hooks; for an arg hook it is an arg index or
+     * 100 / 101 (ecx / edx), and a skip resume must not pop that many bytes */
+    uint32_t mode_now = h->act_mode, pop_bytes = (mode_now == ACT_HOLD || mode_now == ACT_SKIP || mode_now == ACT_SKIP_FLOAT) ? h->act_aux : 0;
+    int slot = stop_park(STOP_HOOK, h->id, h->target, (uint32_t)(uintptr_t)fr, 0, 0, pop_bytes, true, &out);
     if (slot < 0) return 0;
     uint32_t stub = 0;
     if (out.mode == RESUME_SKIP) stub = stop_skip_stub(slot, out.arg, stops_table[slot].pop);
