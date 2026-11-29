@@ -270,6 +270,10 @@ ACTIONS = {
         'orbit': 'A camera around a reference, looking at its centre.',
         'pov': 'Switch to first or third person.',
         'restore': "Back to the player's own view."},
+    'fnv_cell_grid': {
+        'grid': 'The loaded cells, each with why it is loaded.',
+        'reset': "Will a cell reset on its next load, by the engine's rule; force=true marks it.",
+        'stream': "Cell-load tasks alive now, with the engine's own labels."},
     'fnv_class': {
         'layout': 'Fields with offsets and types, class size and base classes.',
         'tree': 'Base classes and derived classes from the game\'s RTTI.',
@@ -337,7 +341,8 @@ ACTIONS = {
         'reload': "Apply a rebuilt plugin's changed fields to the live forms.",
         'changes': 'What this session created, edited and placed.',
         'bytes': 'A live form as record bytes, decoded field by field.',
-        'delete': 'Remove a form this session created.'},
+        'delete': 'Remove a form this session created.',
+        'pending': 'The change flags the game holds for a form now; does the next save write it.'},
     'fnv_func': {
         'find': 'Search engine functions by name, code text, regex or address.',
         'code': "One function's decompiled source with its signature and proof status.",
@@ -495,11 +500,17 @@ ACTIONS = {
         'stop': 'Write the replay.',
         'play': 'Load the start save and play the input again at the same frames.',
         'list': 'Saved replays.'},
+    'fnv_save_inspect': {
+        'inspect': 'Decode a save: header, plugins, globals and changed forms.',
+        'check': 'Is the save safe with the plugins and scripts now (variables shifted by index).'},
     'fnv_script_coverage': {
         'start': 'Record every script statement that runs.',
         'stop': 'Per script, the share of lines run and the lines never run.',
         'run': 'Start, run every scenario of a folder, stop.',
         'report': 'The numbers so far.'},
+    'fnv_script_instances': {
+        'list': 'Running quest and object script instances with variables.',
+        'why': 'The first engine gate that keeps a quest, ref or script from running.'},
     'fnv_script_debug': {
         'break': 'Set, list or clear script breakpoints by line, opcode or condition.',
         'status': 'The stopped script, line and reference.',
@@ -562,7 +573,8 @@ ACTIONS = {
         'save': 'Save the current game as a named test save.',
         'load': 'Load a test save and wait until gameplay.',
         'list': 'The test saves.',
-        'delete': 'Delete a test save.'},
+        'delete': 'Delete a test save.',
+        'gate': 'Which GetSavingAllowed condition refuses a save now.'},
     'fnv_threads': {
         'list': 'Every game thread, what it runs, and the spin locks.',
         'hang': 'Sample the stacks of a frozen game and say where it is stuck.'},

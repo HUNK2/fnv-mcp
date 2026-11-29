@@ -739,6 +739,18 @@ class FnvService:
             return out
         return self.run('fnv_save_inspect', action)
 
+    def save_check(self, save, plugin=None):
+        from . import fnv_save_check
+        from .fnv_data import DataTools
+
+        def action():
+            out = fnv_save_check.check(self._save_path(save), DataTools(self.project), self.project.state_dir, plugin)
+            text = ('%d problems that break this save with the plugins now' % out['errors']) if out['errors'] else                 'No problem found that breaks this save with the plugins now'
+            return {'verdict': text, 'reason': 'Script variables load by index (ScriptLocals::LoadGame), so the '
+                    'variable tables of now are compared with the save and with its baseline. Baseline: %s.'
+                    % out['baseline'], **out}
+        return self.run('fnv_save_inspect', action)
+
     def save_diff(self, before, after, types=None, forms=None, limit=200):
         from . import fnv_save
 
@@ -951,14 +963,18 @@ def register(server, project, observe, result_type, maintain=False):
     FormList = list[Annotated[str, Field(pattern=r'^(0x)?[0-9A-Fa-f]{1,8}$')]] | None
 
     @server.tool(annotations=observe)
-    async def fnv_save_inspect(save: SaveName, types: TypeList = None, forms: FormList = None,
+    async def fnv_save_inspect(save: SaveName, action: Literal['inspect', 'check'] = 'inspect',
+                               types: TypeList = None, forms: FormList = None,
                                limit: Annotated[int, Field(ge=1, le=500)] = 100, offset: Offset = 0,
-                               screenshot: bool = False) -> result_type:
-        """Read a .fos save the way the game's save code writes it: header (name, level, location, play time),
-        plugin list, player location, every global variable, and the changed-form table, each form with its
-        change flags by name (moved, inventory, stages...). Reference positions and quest bodies (stages done,
-        log dates, objectives, script variables) are decoded. Filter by record types (QUST, ACHR, REFR...) or
-        form ids. screenshot=true writes the save's thumbnail as PNG."""
+                               screenshot: bool = False,
+                               plugin: Annotated[str, Field(max_length=200)] | None = None) -> result_type:
+        """Read a .fos save as the game's save code writes it: header, plugins, player location, globals, and the
+        changed forms with their change flags by name; ref positions and quest bodies (stages, log dates,
+        objectives, script variables) decoded. Filter by record types or form ids; screenshot=true writes the
+        thumbnail. check: is the save safe with the plugins now (script variables shifted, dropped or retyped,
+        missing plugins or records)."""
+        if action == 'check':
+            return await invoke(service.save_check, save, plugin)
         return await invoke(service.save_inspect, save, types, forms, limit, offset, screenshot)
 
     @server.tool(annotations=observe)
