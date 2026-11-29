@@ -265,7 +265,7 @@ FNV_LIVE_TOOLS = {
     'fnv_coverage': ('act', 'which decomp source lines ran during a scenario: one-shot traps at every line start, then lines run and never run per file and function; diff two runs'),
     'fnv_anim': ('act', 'animation of an actor: current and queued groups with their sequences, every group it has, the idle the engine would pick and why others fail, equipment slots, face values, animation actions over time; play a group or an idle'),
     'fnv_audio': ('act', 'sounds playing now and every sound created for a while (form or file, and who asked); play and stop; music channels and why; radio stations; subtitles shown; would a sound be heard; voice and lip files of an NPC\'s lines'),
-    'fnv_physics': ('act', 'character controller of an actor (state, fall time and distance), the Havok body of a reference with its velocity (and set it), trigger enter and leave events, projectiles in flight, is a spot free, collision layers'),
+    'fnv_physics': ('act', 'character controller of an actor (state, fall time and distance), the Havok body of a reference with its velocity (and set it), trigger enter and leave events, projectiles in flight, is a spot free, collision layers, would two objects collide and why, is the Havok world stepping, water surface at a point, ragdoll bodies and constraint limits'),
     'fnv_systems': ('act', 'call game formulas (catalog or any function) and sweep an argument; level and XP progression; hardcore needs; can a perk be taken and why not; barter prices; encounter zone levels; karma'),
     'fnv_replay': ('control', 'record the input sent through the bridge frame by frame from a save, and play it again frame-exact under the frame gate'),
     'fnv_render': ('act', 'render toggles that still work in retail (wireframe, sky, grass, trees, LOD, menus, borders, trigger volumes, collision, test light...), image-space modifiers, shader reload, the scene lights'),
@@ -463,7 +463,8 @@ USE_WHEN = {
     'fnv_audio': ['play: play a sound', 'playing: which sounds are playing', 'music: what music is playing',
                   'voice_check: missing voice or lip files'],
     'fnv_physics': ['the npc fell through the floor', 'havok body velocity', 'controller: fall time of an actor',
-                    'query: is this spot free'],
+                    'query: is this spot free', 'collide: why does my object pass through the other',
+                    'water: how deep is the water here', 'ragdoll: constraint limits of an actor'],
     'fnv_systems': ['barter: how are barter prices computed', 'formula: call a game formula',
                     'progression: level and xp', 'perk: can this perk be taken'],
     'fnv_replay': ['record: record input to replay', 'play: replay recorded input'],
@@ -2664,26 +2665,31 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                             'act' if action in acts else 'read')
 
     @server.tool(annotations=act)
-    async def fnv_physics(action: Literal['controller', 'body', 'set', 'triggers', 'projectiles', 'query', 'layers'],
+    async def fnv_physics(action: Literal['controller', 'body', 'set', 'triggers', 'projectiles', 'query', 'layers',
+                                          'collide', 'world', 'water', 'ragdoll'],
                           ref: Ref | None = None,
+                          target: Ref | None = None,
                           velocity: list[float] | None = None,
                           angular_velocity: list[float] | None = None,
                           impulse: list[float] | None = None,
                           seconds: Annotated[float, Field(gt=0, le=60)] = 5.0,
                           position: list[float] | None = None,
-                          radius: Annotated[float, Field(gt=0, le=4096)] = 64.0) -> result_type:
-        """Physics. controller ref: the actor's character controller, state (on ground, in air, swimming...), fall
-        time and fall distance. body ref: 3D root to collision object to Havok body,
-        each object's class, and the body's velocity. set ref: velocity, angular_velocity or impulse on a body
-        (woken); on an actor, velocity pushes it. triggers seconds [ref]: trigger enter, inside and leave events
-        as scripts get them, with frames. projectiles: what is in flight (weapon, shooter, position, distance travelled). query position
-        radius: is the spot free (six rays). layers: the collision layer names."""
-        return await invoke('fnv_physics', lambda: physics_tools.run(action, ref=ref, velocity=velocity,
+                          radius: Annotated[float, Field(gt=0, le=4096)] = 64.0,
+                          allow_unproven: bool = False) -> result_type:
+        """Physics. controller ref: character controller state, fall time and distance. body ref: 3D root to Havok
+        body, velocity. set ref: velocity, angular_velocity or impulse (an actor: a push). triggers seconds [ref]:
+        trigger events. projectiles: in flight. query position radius: is the spot free. layers: layer names.
+        collide ref target: would they collide, and the filter step that decides. world [ref]: the Havok world
+        (stepping, islands). water ref|position: surface, depth. ragdoll ref: bodies, constraint limits."""
+        return await invoke('fnv_physics', lambda: physics_tools.run(action, ref=ref, target=target, velocity=velocity,
                                                                      angular_velocity=angular_velocity,
                                                                      impulse=impulse, seconds=seconds, position=position,
-                                                                     radius=radius),
-                            # bug hunt 2026-11-18: triggers installs a code hook (record_hooks)
-                            'act' if action in ('set', 'triggers') else 'read')
+                                                                     radius=radius, allow_unproven=allow_unproven),
+                            # bug hunt 2026-11-18: triggers installs a code hook (record_hooks). collide with
+                            # allow_unproven calls a function with no proven name: act, as fnv_engine_call is (task 7
+                            # review I1); world and water call proven pure functions only
+                            'act' if action in ('set', 'triggers') or (action == 'collide' and allow_unproven)
+                            else 'read')
 
     @server.tool(annotations=act)
     async def fnv_systems(action: Literal['formulas', 'formula', 'sweep', 'progression', 'needs', 'perk', 'barter',

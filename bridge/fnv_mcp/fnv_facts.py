@@ -119,3 +119,75 @@ SCRIPT_BLOCKS = (
     'ScriptEffectStart', 'ScriptEffectFinish', 'ScriptEffectUpdate', 'OnPackageChange', 'OnLoad', 'OnMagicEffectHit',
     'OnSell', 'OnTrigger', 'OnStartCombat', 'OnTriggerEnter', 'OnTriggerLeave', 'OnActorEquip', 'OnActorUnequip',
     'OnReset', 'OnOpen', 'OnClose', 'OnGrab', 'OnRelease', 'OnDestructionStageChange', 'OnFire', 'OnNPCActivate')
+
+
+# ---- TOOL-BUILD-PLAN task 7 (fnv_physics collide, world, water, ragdoll; fnv_havok.py). 'proof' is the fnvsym
+# status (verified.csv) or where a layout comes from; 'live' stays 'pending' until the batch's live check
+# (bridge/docs/history/livecheck-nt-physics.md) settles it.
+FACTS.update({
+    'physics.collide_rule': {
+        'address': 0x00C84740, 'proof': 'decomp name only (FUN_00c84740, staging/blk_00c80000_o2.cpp); rule read '
+        'from its disassembly', 'live': 'pending',
+        'evidence': "bhkCollisionFilter pair rule, cdecl (infoA, infoB) -> byte; reached from the filter's "
+                    'collidable-pair slot 0x00C84880 (slot 1 of vtable 0x010C3C0C, the +0x8 sub-object of '
+                    'bhkCollisionFilter 0x010C3C18). Not symmetric: evaluated in both orders. Called only behind '
+                    'allow_unproven (an act call: engine_control full), guarded.'},
+    'physics.group_filter_rule': {
+        'address': 0x00E48830, 'proof': 'decomp name only (hkpGroupFilter::ShouldCollide, '
+        'havok/physics/collide/filter/group/hkpgroupfilter.cpp)', 'live': 'pending',
+        'evidence': 'thiscall (hkBool* out, infoA, infoB), ret 0xC; masks at filter +0x34 (Havok 7.1 reflection). '
+                    'Used only when a world holds a plain hkpGroupFilter; the game worlds hold a bhkCollisionFilter.'},
+    'physics.layer_masks': {'address': 0x01267F20, 'proof': 'disassembly of 0x00C84740 (uint64 per layer)',
+                            'live': 'pending', 'evidence': 'row = layer of A, bit = layer of B'},
+    'physics.part_masks': {'address': 0x01268078, 'proof': 'disassembly of 0x00C84740 (uint32[32])',
+                           'live': 'pending', 'evidence': 'row = part of A, bit = part of B (biped bodies)'},
+    'physics.filter_info_bits': {'proof': 'proven CFilter::GetLayer 0x0043B4D0 (& 0x7F), GetPart 0x004D9DA0 '
+                                 '(>> 8 & 0x1F), GetGroup 0x004A3A20 (>> 16)', 'live': 'pending',
+                                 'evidence': 'flags 0x4000 (no collision) and 0x8000 (linked) from 0x00C84740'},
+    'physics.hkpWorldObject.filterInfo': {'offset': 0x2C, 'proof': 'Havok 7.1 reflection (collidable +0x10, broad '
+                                          'phase handle +0x14, filter data +0x8); proven getter 0x0043B540',
+                                          'live': 'pending', 'evidence': 'include/havok/hkpWorldObject.h'},
+    'physics.hkpWorld.collisionFilter': {'offset': 0x7C, 'proof': 'Havok 7.1 reflection; JIP havok.h agrees',
+                                         'live': 'pending', 'evidence': 'class bhkCollisionFilter (RTTI)'},
+    'physics.GetbhkWorld': {'address': 0x004543C0, 'proof': 'proven TESObjectCELL::GetbhkWorld', 'live': 'pending',
+                            'evidence': 'thiscall on the cell (ref +0x40); interior: ExtraHavok, else the exterior world'},
+    'physics.bhkWorld.collisionEnabled': {'offset': 0x15, 'proof': 'setter 0x00454380 body (its name '
+                                          'bhkWorld::SetEnabled is rejected); JIP bCollisionEnabled',
+                                          'live': 'pending', 'evidence': 'byte'},
+    'physics.hkpWorld.fields': {'proof': 'Havok 7.1 reflection (include/havok/hkpWorld.h)', 'live': 'pending',
+                                'evidence': 'simulation +0x08, gravity +0x10, fixed island +0x20, islands +0x28/+0x34, '
+                                            'pending +0x8C, queued +0x90, critical locks +0x94, locked +0xBC, want '
+                                            'deactivation +0xD5, phantoms +0x110'},
+    'physics.hkpSimulation.time': {'offset': 0x14, 'proof': 'Havok 7.1 reflection (hkpSimulation.h)',
+                                   'live': 'pending', 'evidence': 'two floats; they change while the world steps'},
+    'physics.island.entities': {'offset': 0x48, 'proof': 'JIP havok.h hkpSimulationIsland rigidBodies (no reflection '
+                                'entry)', 'live': 'pending', 'evidence': 'hkArray of entities'},
+    'physics.GetWaterHeight': {'address': 0x0045CBC0, 'proof': 'proven TES::GetWaterHeight', 'live': 'pending',
+                               'evidence': 'thiscall on *g_TES (the TES* held at 0x011DEA10) with (NiPoint3*, cell or 0), ret 8, float; '
+                                           '-FLT_MAX (0x01015F5C) means no water'},
+    'physics.cell.hasWater': {'offset': 0x24, 'proof': 'proven TESObjectCELL::HasWater 0x004518E0 (mask 2)',
+                              'live': 'pending', 'evidence': 'cell extra list at +0x28 (GetbhkWorld); water form: '
+                                                             'extra type 3 +0x0C (proven GetWaterType 0x0041E130)'},
+    'physics.ref.water': {'proof': 'proven GetRelevantWaterHeight 0x0057B0A0 (+0x64 -> +8); QUnderwater 0x0057B200 '
+                          '(probable: +0x64 -> +4); proven Actor::IsSwimming 0x005A2030 (+0x14D)', 'live': 'pending',
+                          'evidence': 'camera under water: byte 0x011C7A59 (proven getter 0x004E2180)'},
+    'physics.Actor.ragdollController': {'offset': 0xAC, 'proof': 'proven Actor::UpdateRagdollAnimation 0x00888970 '
+                                        'body; CommonLibNV Actor.h and xNVSE agree', 'live': 'pending',
+                                        'evidence': 'bhkRagdollController (vtable 0x010C4DDC)'},
+    'physics.bhkRagdollController.fields': {
+        'proof': 'CommonLibNV bhkRagdollController.h; +0x48 also in the class-proven 0x00C7D030 body; IK getters '
+        'proven (0x005BA540 +0xB1, 0x005BA360 +0x21D, 0x005BA180 +0x220)', 'live': 'pending',
+        'evidence': 'update type +0x0C, fully dynamic +0x40, ragdoll anim +0x41, ease out +0x43, instance +0x48 '
+                    '(checked by RTTI before use), group +0x5C'},
+    'physics.hkaRagdollInstance': {'proof': 'Havok 7.1 reflection (hkaRagdollInstance.h, hkaSkeleton.h)',
+                                   'live': 'pending', 'evidence': 'bodies +0x08, constraints +0x14, bone map +0x20, '
+                                                                  'skeleton +0x2C (bones +0x18, 8 bytes each)'},
+    'physics.constraint_limits': {'proof': 'Havok 7.1 reflection (hkpConstraintInstance, hkpRagdollConstraintData, '
+                                  'atom headers); the hinge limit atom is found by its type id (14) only',
+                                  'live': 'pending',
+                                  'evidence': 'instance data +0x0C, entities +0x14/+0x18, name +0x28; ragdoll atoms '
+                                              '+0x10: twist +0xEC (type 15), cone +0x100 and plane +0x114 (type 16), '
+                                              'min +8, max +0xC radians'},
+    'physics.hkpRigidBody.fields': {'proof': 'Havok 7.1 reflection; motion type +0xE8 and velocity +0x1B0 as used by '
+                                    'fnv_physics body', 'live': 'pending', 'evidence': 'world +0x08, name +0x74'},
+})

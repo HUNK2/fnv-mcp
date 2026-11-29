@@ -13,3 +13,4 @@ plan and wave names, bug tags, and tool names that were later merged (the old na
 | [completion-pass-2026-11-11.md](completion-pass-2026-11-11.md) | The completion pass of 2026-11-11 |
 | [loose-ends-2026-11-11.md](loose-ends-2026-11-11.md) | Loose ends of the first four waves, 2026-11-11 |
 | [live-checks-2026-11-12.md](live-checks-2026-11-12.md) | Live checks of the leftovers, 2026-11-12 |
+| [livecheck-nt-physics.md](livecheck-nt-physics.md) | Live-check list for the fnv_physics collide, world, water and ragdoll actions (branch nt-physics, 2026-11-30); not yet run |

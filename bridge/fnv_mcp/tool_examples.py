@@ -438,7 +438,11 @@ ACTIONS = {
         'triggers': 'Trigger enter, inside and leave events for some seconds.',
         'projectiles': 'Projectiles in flight.',
         'query': 'Whether a spot is free, by rays in six directions.',
-        'layers': 'The collision layer names.'},
+        'layers': 'The collision layer names.',
+        'collide': 'Would two bodies collide, and which step of the filter rule decides it.',
+        'world': "The cell's Havok world: stepping, islands, entities, pending operations.",
+        'water': 'The water surface and depth at a point or a reference.',
+        'ragdoll': "An actor's ragdoll bodies and constraint limits."},
     'fnv_place': {
         'at': 'Place a base form at a position, near a reference, or in front of the player.',
         'array': 'Place several copies in a row, grid or circle.',

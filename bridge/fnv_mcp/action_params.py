@@ -9,6 +9,19 @@ Entry: {'by': the parameter that picks the action (default 'action'), 'common': 
 'actions': {action: parameters it takes}}."""
 
 ACTION_PARAMS = {
+    'fnv_physics': {'actions': {
+        'controller': {'ref'},
+        'body': {'ref'},
+        'set': {'ref', 'velocity', 'angular_velocity', 'impulse'},
+        'triggers': {'seconds', 'ref'},
+        'projectiles': set(),
+        'query': {'position', 'radius'},
+        'layers': set(),
+        'collide': {'ref', 'target', 'allow_unproven'},
+        'world': {'ref'},
+        'water': {'ref', 'position'},
+        'ragdoll': {'ref'},
+    }},
     'fnv_shader': {'actions': {
         'compile': {'source', 'profile'},
         'engine_list': {'filter'},
