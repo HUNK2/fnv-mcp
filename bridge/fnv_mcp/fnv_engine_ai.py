@@ -82,7 +82,7 @@ FIND_REF_FOR_3D = 0x0056F930       # TESObjectREFR::FindReferenceFor3D (proven),
 # TES::GetLandHeightAt 0x004572E0 is not used: live it gave one height per cell (ground_height casts a ray).
 LINE_OF_SIGHT = 0x0088B880         # Actor::LineOfSight (proven)
 CELL_GRID_X, CELL_GRID_Y = 0x00544C30, 0x00544C60
-PATH_STATES = {1: 'initializing', 2: 'moving', 3: 'moving while waiting', 4: 'waiting for updated path',
+PATH_STATES = {0: 'invalid (no path yet)', 1: 'initializing', 2: 'moving', 3: 'moving while waiting', 4: 'waiting for updated path',
                5: 'goal reached', 6: 'rotating without path', 7: 'rotating without path'}
 AVOID_STATES = {1: 'ok', 2: 'waiting', 3: 'repathing (building)', 4: 'repath ignore', 5: 'failed'}
 MOVER_STATES = {0: 'none', 1: 'building path', 3: 'path received', 4: 'moving', 5: 'done', 6: 'idle', 7: 'path failed',
@@ -820,11 +820,14 @@ class EngineAITools:
         return out
 
     GROUND_RAY_UP = 8000.0        # the ray starts this far above z
+    # ground_at with z: start this far above it, under an interior's ceiling (from 8000 up the ray met the saloon
+    # ceiling, 3713 over a 3456 floor; live check 2026-11-30)
+    GROUND_RAY_FROM_Z = 100.0
     GROUND_RAY_LENGTH = 30000.0
     PLAYER_RADIUS = 48.0          # the player's capsule column, around its (x, y) ...
     PLAYER_HEIGHT = 200.0         # ... and up from its feet
 
-    def ground_height(self, x, y, z=None, rays=None, player=None):
+    def ground_height(self, x, y, z=None, rays=None, player=None, up=None):
         """The height of the ground at (x, y): a pick ray straight down. A hit that names no reference is the
         landscape (terrainHeight); a hit on an object gives groundHeight and the object's reference instead.
 
@@ -849,7 +852,7 @@ class EngineAITools:
                 player = (self.live.u32s([PLAYER_SINGLETON])[0], (p['x'], p['y'], p['z']))
             except Exception:  # noqa: BLE001 - without the player nothing is passed through
                 player = None
-        top = float(z) + self.GROUND_RAY_UP
+        top = float(z) + (self.GROUND_RAY_UP if up is None else float(up))
         bottom = top - self.GROUND_RAY_LENGTH
         passed = False
         for _ in range(4):

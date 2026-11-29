@@ -22,9 +22,15 @@ CELL_DATA, CELL_NAVMESHES, CELL_WORLD = 0x48, 0x64, 0xC0
 CELL_SIZE = 4096.0
 NM_CELL, NM_VERTS, NM_TRIS, NM_EDGE_INFO, NM_DOOR_PORTALS, NM_CLOSED_DOORS = 0x24, 0x28, 0x38, 0x48, 0x58, 0x68
 NM_OBSTACLE_MAP, NM_AVOID_NODES, NM_INFO, NM_SIZE = 0xE0, 0xF4, 0x104, 0x108
-INFO_FLAGS, INFO_DOORS, INFO_SIZE = 0x08, 0x44, 0x5C
+# INFO_DOORS: buffer and count of the door list, a BSSimpleArray<TESObjectREFR*> at +0x44 (decomp; live 2026-11-30:
+# 3 door refs at +0x48/+0x4C and the navmesh pointer at +0x54 on the saloon mesh 0010A1DA).
+INFO_FLAGS, INFO_DOORS, INFO_SIZE = 0x08, 0x48, 0x5C
 INFO_DISABLED = 0x10                  # NavMeshInfo::GetDisabled 0x0068F320 (proven)
 TRI_SKIPPED, TRI_CLOSED_DOOR, TRI_RENDER_200 = 0x20, 0x1000, 0x200
+# 0x400: a door-portal triangle (NavMesh::LoadForm clears it with the NVDP entry when the door is missing). Live
+# check 2026-11-30: the saloon mesh 0010A1DA kept the flag on its three NVDP triangles (34, 46, 68) while its door
+# portal array (+0x58) was empty; the doors are then only in the NavMeshInfo door list (+0x44 array, INFO_DOORS).
+TRI_DOOR_PORTAL = 0x400
 EDGE_TYPES = {0: 'portal', 1: 'ledge up', 2: 'ledge down', 3: 'enable/disable portal'}
 AVOID_TYPES = {0: 'sphere', 1: 'cylinder', 2: 'actor sphere'}
 FIND_TRIANGLE = 0x00696A50            # NavMesh::FindTriangleForLocation (proven), thiscall (const NiPoint3*, filter)
@@ -41,7 +47,12 @@ OPEN_STATES = {0: 'none', 1: 'open', 2: 'opening', 3: 'closed', 4: 'closing'}
 SCRATCH = 0xC00                       # agent scratch offset, 12 bytes (others: 0x200..0x800, 0xC40 pathact, 0xE80 render, 0xF00)
 READ_CHUNK = 0x8000
 MAX_TRIANGLES = 20000
-ZMAX = 512.0                          # a triangle further than this above or below the point is not "under" it
+ZMAX = 512.0                          # nearest-triangle answers and the triangle_at zmax override
+# FindTriangleForLocation 0x00696A50: a triangle is under the point when the point is at most 64 above it (the double
+# at 0x010240C0, read live 2026-11-30: 64.0) and at most 180 below it; a triangle within 40 wins at once. Live
+# 2026-11-30 in Goodsprings: with a plain 512 window this reading picked triangles 180 below and 350 above the
+# point that the engine rejects (engineAgrees false at 9 of 38 points).
+Z_ABOVE, Z_BELOW = 64.0, 180.0
 
 
 def _f(raw, off):
@@ -140,6 +151,7 @@ class Mesh:
         self.cell = self.info = self.obstacle_map = 0
         self.info_flags = None
         self.verts, self.tris, self.edge_info, self.door_portals, self.closed_doors, self.avoid = [], [], [], [], [], []
+        self.info_doors = []
         self.counts = {}
         self.form_id = None
 
@@ -169,6 +181,11 @@ def read_navmesh(live, ptr, geometry=True):
     if m.info:
         info = live.reads([(m.info, INFO_SIZE)])[0]
         m.info_flags = struct.unpack_from('<I', info, INFO_FLAGS)[0] if info else None
+        if info:
+            dbuf, dn = struct.unpack_from('<II', info, INFO_DOORS)
+            if dbuf and 0 < dn <= 256:
+                draw = live.reads([(dbuf, dn * 4)])[0]
+                m.info_doors = [p for p in struct.unpack('<%dI' % dn, draw) if p] if draw else []
     stride = {'verts': 12, 'tris': 16, 'edge_info': 12, 'door_portals': 8, 'closed_doors': 8, 'avoid': 40}
     wanted = ['edge_info', 'door_portals', 'closed_doors'] + (['verts', 'tris', 'avoid'] if geometry else [])
     for name in wanted:
@@ -211,9 +228,10 @@ def triangle_z(mesh, tri, x, y):
     return inside, l1 * a[2] + l2 * b[2] + l3 * c[2]
 
 
-def find_triangle(mesh, point, zmax=ZMAX):
+def find_triangle(mesh, point, zmax=None):
     """The triangle under point as the engine picks it (FindTriangleForLocation 0x00696A50): skip flag 0x20, the
-    containing triangle nearest in height, within zmax. Returns (index, z) or (None, None)."""
+    containing triangle nearest in height with the point from Z_BELOW under it to Z_ABOVE over it (zmax: the same
+    window both ways instead). Returns (index, z) or (None, None)."""
     x, y, z = point
     best, best_z, best_d = None, None, None
     for i, t in enumerate(mesh.tris):
@@ -222,8 +240,10 @@ def find_triangle(mesh, point, zmax=ZMAX):
         inside, tz = triangle_z(mesh, i, x, y)
         if not inside:
             continue
-        d = abs(z - tz)
-        if d <= zmax and (best_d is None or d < best_d):
+        dz = z - tz
+        ok = abs(dz) <= zmax if zmax is not None else -Z_BELOW <= dz <= Z_ABOVE
+        d = abs(dz)
+        if ok and (best_d is None or d < best_d):
             best, best_z, best_d = i, tz, d
     return best, best_z
 
@@ -257,12 +277,14 @@ def triangle_flags(flags):
         names.append('0x20 (skipped by the triangle lookup)')
     if flags & TRI_RENDER_200:
         names.append('0x200 (own colour in the navmesh draw; meaning not named)')
+    if flags & TRI_DOOR_PORTAL:
+        names.append('0x400 door portal')
     if flags & TRI_CLOSED_DOOR:
         names.append('0x1000 closed door')
     return names
 
 
-def triangle_at(live, point, cells=None, zmax=ZMAX):
+def triangle_at(live, point, cells=None, zmax=None):
     """The navmesh triangle under point (x, y, z) in the loaded world: searches the given cell pointers, else the
     current interior, else the exterior cell holding the point and its neighbours. Returns
     {'mesh': Mesh, 'triangle': index, 'height': z, 'dz': point z - height, 'cell': ptr} or None, and the meshes
@@ -300,6 +322,29 @@ def candidate_cells(live, point):
         if d <= 1:
             scored.append((d, c))
     return [c for _, c in sorted(scored)]
+
+
+def centroid(mesh, i):
+    vs = [mesh.vertex(k) for k in mesh.tris[i][:3]]
+    if None in vs:
+        return None
+    return tuple(sum(v[a] for v in vs) / 3 for a in range(3))
+
+
+def portal_owner(mesh, door_places):
+    """{triangle: door pointer} for the door-portal triangles (flag 0x400): from the door portal array (+0x58)
+    when it has them, else each flagged triangle given to the nearest door of door_places {door ptr: (x, y, z)}
+    (the NavMeshInfo doors; live check 2026-11-30, see TRI_DOOR_PORTAL)."""
+    owners = {t: d for d, t in mesh.door_portals}
+    if not door_places:
+        return owners
+    for i, t in enumerate(mesh.tris):
+        if i in owners or not t[6] & TRI_DOOR_PORTAL:
+            continue
+        c = centroid(mesh, i)
+        if c is not None:
+            owners[i] = min(door_places, key=lambda d: math.dist(c[:2], door_places[d][:2]))
+    return owners
 
 
 def nearest_triangle(mesh, point):
@@ -396,6 +441,21 @@ class NavmeshTools:
         return struct.unpack_from('<3f', raw, REF_POS), struct.unpack_from('<I', raw, REF_CELL)[0], \
             struct.unpack_from('<I', raw, REF_BASE)[0]
 
+    def _door_places(self, mesh):
+        places = {}
+        for d in mesh.info_doors[:64]:
+            try:
+                places[d] = self._ref_place({'ptr': d})[0]
+            except ConvError:
+                continue
+        return places
+
+    def _portals(self, mesh):
+        """{triangle: door ptr}, and whether it came from the NavMeshInfo doors (the array was empty)."""
+        if mesh.door_portals or not mesh.info_doors:
+            return {t: d for d, t in mesh.door_portals}, False
+        return portal_owner(mesh, self._door_places(mesh)), True
+
     def _is_cell(self, spec):
         self.live.in_game()
         c = resolve_ref(self.live, spec)
@@ -460,9 +520,12 @@ class NavmeshTools:
         if hit is None:
             return self._no_mesh(pt, where, searched, uses)
         mesh, tri = hit['mesh'], hit['triangle']
-        names = self._names([mesh.cell] + [d for d, t in mesh.door_portals if t == tri])
         t = mesh.tris[tri]
-        door = next((d for d, k in mesh.door_portals if k == tri), None)
+        owners, by_info = {k: d for d, k in mesh.door_portals}, False
+        if tri not in owners and t[6] & TRI_DOOR_PORTAL:
+            owners, by_info = self._portals(mesh)
+        door = owners.get(tri)
+        names = self._names([mesh.cell] + ([door] if door else []))
         closed = next((f for f, k in mesh.closed_doors if k == tri), None)
         engine_tri = self._engine_triangle(mesh, point)
         engine_why = engine_tri[1] if isinstance(engine_tri, tuple) else None
@@ -472,6 +535,8 @@ class NavmeshTools:
                    'vertices': [[_r(v) for v in mesh.vertex(k)] for k in t[:3] if mesh.vertex(k)],
                    'flags': '0x%08X' % t[6], 'flagNames': triangle_flags(t[6]), 'edges': edge_rows(mesh, tri),
                    'doorPortal': names(door) if door else None,
+                   'doorPortalFrom': ('the nearest NavMeshInfo door (the door portal array is empty)' if by_info
+                                      else 'the door portal array') if door else None,
                    'closedDoor': ('%08X' % closed) if closed is not None else None}
         open_edges = [e['edge'] for e in tri_out['edges'] if not e['connected']]
         reasons = []
@@ -503,7 +568,9 @@ class NavmeshTools:
     def _mesh_row(self, mesh, names):
         return {'formId': mesh.form_id, 'ptr': _hex(mesh.ptr), 'cell': names(mesh.cell),
                 'triangles': mesh.counts.get('tris'), 'vertices': mesh.counts.get('verts'), 'disabled': mesh.disabled,
-                'doorPortals': mesh.counts.get('door_portals'), 'closedDoorTriangles': mesh.counts.get('closed_doors'),
+                'doorPortals': mesh.counts.get('door_portals'), 'infoDoors': len(mesh.info_doors),
+                'portalTriangles': sum(1 for t in mesh.tris if t[6] & TRI_DOOR_PORTAL) if mesh.tris else None,
+                'closedDoorTriangles': mesh.counts.get('closed_doors'),
                 'edgeLinks': mesh.counts.get('edge_info'), 'staticAvoidNodes': mesh.counts.get('avoid')}
 
     def _no_mesh(self, pt, where, searched, uses):
@@ -517,21 +584,22 @@ class NavmeshTools:
             nearest = {'navmesh': best[0].form_id, 'triangle': best[1], 'distance': _r(best[2])} if best[1] is not None \
                 else None
             text = 'No navmesh triangle under %s' % where
-            reason = ('%d navmesh(es) nearby, none has a triangle within %d units above or below it%s.'
-                      % (len(searched), ZMAX, '; the nearest triangle centre is %.0f units away' % best[2]
-                         if best[1] is not None else ''))
+            reason = ('%d navmesh(es) nearby, none has a triangle at most %d units under the point or %d over it (the '
+                      'engine window)%s.' % (len(searched), Z_ABOVE, Z_BELOW,
+                                            '; the nearest triangle centre is %.0f units away' % best[2]
+                                            if best[1] is not None else ''))
         return verdict(text, reason, point=pt, navmesh=None, triangle=None, nearest=nearest,
                        searched=[m.form_id for m in searched], uses=uses)
 
     def _cell_summary(self, c, limit, offset):
         meshes = [m for m in (read_navmesh(self.live, p) for p in cell_navmeshes(self.live, c['ptr'])) if m]
-        names = self._names([c['ptr']] + [d for m in meshes for d, _ in m.door_portals])
+        names = self._names([c['ptr']] + [d for m in meshes for d in m.info_doors or [x for x, _ in m.door_portals]])
         rows = []
         for m in meshes:
             open_edges = sum(1 for i, t in enumerate(m.tris) for e in range(3)
                              if not t[6] & (1 << e) and t[3 + e] == 0xFFFF)
             rows.append({**self._mesh_row(m, names), 'openEdges': open_edges,
-                         'doors': [names(d) for d, _ in m.door_portals][:20],
+                         'doors': [names(d) for d in m.info_doors or [x for x, _ in m.door_portals]][:20],
                          'coverEdges': sum(1 for t in m.tris for e in range(3) if (t[6] >> (16 + 6 * e)) & 15)})
         if not meshes:
             return verdict('Cell %s has no navmesh' % c.get('formId'), 'Its navmesh array (+0x64) is empty or the cell '
@@ -616,6 +684,16 @@ class NavmeshTools:
                 p = r.get('position') or {}
                 if v and None not in v and None not in (p.get('x'), p.get('y'), p.get('z')):
                     moved[r['formId']] = math.dist(v, (p['x'], p['y'], p['z']))
+            # live check 2026-11-30: an NPC sent behind a locked door stayed "building path" for over a minute and
+            # never moved; read those again after the wait
+            for i, (r, s) in enumerate(zip(found, states)):
+                if (s.get('mover') or {}).get('state') == 'building path':
+                    try:
+                        again = self.engine_ai.pathing(r['formId'])
+                    except Exception:  # noqa: BLE001
+                        continue
+                    if (again.get('mover') or {}).get('state') == 'building path':
+                        states[i] = dict(again, stillBuilding=float(wait))
         rows = []
         for r, s in zip(found, states):
             problems = self._problems(s, moved.get(r['formId']))
@@ -650,10 +728,16 @@ class NavmeshTools:
             out.append('waiting for an updated path')
         if handler.get('avoidance') in ('waiting', 'repathing (building)', 'failed'):
             out.append('avoidance %s' % handler['avoidance'])
-        if handler.get('blocked'):
+        # live check 2026-11-30: the static-avoidance byte stays set after the goal is reached (an idle settler
+        # read "blocked"): only a handler that is still moving is blocked
+        if handler.get('blocked') and handler.get('state') in ('moving', 'moving while waiting',
+                                                                 'waiting for updated path'):
             out.append('blocked (static avoidance)')
         if (handler.get('door') or {}).get('state') == 'refused':
             out.append('door refused')
+        if s.get('stillBuilding') and (moved is None or moved < 8.0):
+            out.append('path still building after %.0f s, not moving (the goal may be unreachable: a locked door, '
+                       'no navmesh link; fnv_pathing action=actor on it)' % s['stillBuilding'])
         if moved is not None and moved < 8.0 and mover.get('state') in ('moving', 'path received') \
                 and handler.get('state') in ('moving', 'moving while waiting'):
             out.append('not moving (%.0f units) while its path says moving' % moved)
@@ -711,11 +795,22 @@ class NavmeshTools:
                 m = read_navmesh(self.live, p, geometry=False)
                 if not m:
                     continue
-                tp = [t for d, t in m.door_portals if d in (r['ptr'], linked)]
+                mine = (r['ptr'], linked)
+                listed = any(d in mine for d in m.info_doors)
+                tp = [t for d, t in m.door_portals if d in mine]
+                by_info = False
+                if listed and not tp and not m.door_portals:
+                    # live check 2026-11-30: the portal array can be empty while the NavMeshInfo lists the door and
+                    # the triangles keep flag 0x400 (TRI_DOOR_PORTAL): give each flagged triangle its nearest door
+                    m = read_navmesh(self.live, p) or m
+                    owners, by_info = self._portals(m)
+                    tp = sorted(t for t, d in owners.items() if d in mine)
                 tc = [t for f, t in m.closed_doors if door_fid is not None and f == door_fid]
-                if tp or tc:
+                if tp or tc or listed:
                     meshes.append({'navmesh': m.form_id, 'cell': self._names([m.cell])(m.cell), 'disabled': m.disabled,
-                                   'doorPortalTriangles': tp[:50], 'closedDoorTriangles': tc[:50]})
+                                   'listedByNavMeshInfo': listed, 'doorPortalTriangles': tp[:50],
+                                   'portalTrianglesFrom': 'flag 0x400, nearest NavMeshInfo door' if by_info else
+                                   'door portal array', 'closedDoorTriangles': tc[:50]})
                     portal_tris += tp
                     closed_tris += tc
         problems = []
@@ -729,7 +824,10 @@ class NavmeshTools:
         if flags & DOOR_MINIMAL_USE:
             problems.append('The base door has the minimal-use flag (0x08, IsMinimalUse; the route check prints '
                             '"-MinUse").')
-        if not portal_tris:
+        listed_any = any(x['listedByNavMeshInfo'] for x in meshes)
+        if not teleport and closed_tris:
+            pass    # a door inside one cell is on the navmesh through its closed-door triangles, not a portal
+        elif not portal_tris and not listed_any:
             problems.append('No loaded navmesh lists this door as a door portal: NPCs cannot path through it. Put '
                             'the door on the navmesh and finalize it in the GECK.' if not teleport else
                             'No loaded navmesh lists this teleport door as a door portal: finalize the navmesh in '
@@ -798,6 +896,11 @@ class NavmeshTools:
         if level in (0, 1):
             text, why = 'Walks: high-process actor', ('It is in high or middle-high process: the detailed path handler '
                                                       'moves it through the loaded world (fnv_pathing action=actor).')
+        elif cell and not target_cell:
+            # live check 2026-11-30 (Cass, Boone): no request fell through to "Walks (virtually)" (review M3)
+            text, why = 'No path: no pathing request', ('It has no pathing request, so it neither walks nor '
+                                                         'teleports; its AI package gives it one when it has '
+                                                         'somewhere to go (fnv_ai_packages).')
         elif essential:
             text, why = 'Walks (essential)', 'Essential actors are never teleported by the low-process rule.'
         elif own_buf is False and tgt_buf is False:

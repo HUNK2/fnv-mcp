@@ -141,6 +141,11 @@ class Geometry(unittest.TestCase):
         self.assertEqual((tri, round(z, 3)), (1, 10.0))
         self.assertEqual(nm.find_triangle(self.mesh, (200, 20, 10)), (None, None))
         self.assertEqual(nm.find_triangle(self.mesh, (50, 20, 2000)), (None, None))      # too far above
+        # the engine window (live check 2026-11-30): at most 64 above the triangle, at most 180 below it
+        self.assertEqual(nm.find_triangle(self.mesh, (80, 20, 10 + 70)), (None, None))
+        self.assertEqual(nm.find_triangle(self.mesh, (80, 20, 10 + 60))[0], 0)
+        self.assertEqual(nm.find_triangle(self.mesh, (80, 20, 10 - 170))[0], 0)
+        self.assertEqual(nm.find_triangle(self.mesh, (80, 20, 10 - 190)), (None, None))
 
     def test_edges_links_and_cover(self):
         e0 = nm.edge_rows(self.mesh, 0)
@@ -271,6 +276,8 @@ class ActorActions(unittest.TestCase):
         moving = {'mover': {'state': 'moving'}, 'handler': {'state': 'moving', 'avoidance': 'ok'}}
         self.assertEqual(len(NavmeshTools._problems(moving, 2.0)), 1)
         self.assertEqual(NavmeshTools._problems(moving, 50.0), [])
+        idle = {'mover': {'state': 'idle'}, 'handler': {'state': 'goal reached', 'avoidance': 'ok', 'blocked': True}}
+        self.assertEqual(NavmeshTools._problems(idle, 0.0), [])     # a stale static-avoidance byte (live)
         rows = [{'actor': 'A', 'stuck': True, 'avoidance': 'waiting', 'position': {'x': 0, 'y': 0}, 'goal': None},
                 {'actor': 'B', 'stuck': True, 'avoidance': 'failed', 'position': {'x': 50, 'y': 0}, 'goal': None}]
         self.assertEqual(NavmeshTools._pairs(rows)[0]['actors'], ['A', 'B'])
@@ -288,6 +295,21 @@ class ActorActions(unittest.TestCase):
         out = t.scan(wait=0.01)
         self.assertEqual(out['verdict'], '1 of 1 actors within 2000 units have a pathing problem')
         self.assertTrue(out['rows'][0]['stuck'])
+
+    def test_scan_flags_a_path_that_stays_building(self):
+        # live check 2026-11-30: an NPC sent behind a locked door stayed "building path" and never moved
+        mem = Memory()
+        mem.refs_near = lambda radius, form_type, limit: {'refs': [
+            {'formId': '0000AAAA', 'name': 'A', 'distance': 10, 'position': {'x': 0, 'y': 0, 'z': 0}}]
+            if form_type == 42 else []}
+        mem.values = lambda exprs, ptr: [0.0, 0.0, 0.0]
+        mem.resolve = lambda ref: {'ptr': 1, 'formId': ref}
+        t = tools(mem)
+        t.engine_ai.pathing = lambda a: {'mover': {'state': 'building path'}, 'handler': {'state': 'invalid (no '
+                                                                                           'path yet)'}}
+        row = t.scan(wait=0.01)['rows'][0]
+        self.assertTrue(row['stuck'])
+        self.assertIn('still building', row['problems'][0])
 
     def _actor_world(self, level, essential, buffered):
         mem = Memory()
@@ -324,6 +346,12 @@ class ActorActions(unittest.TestCase):
         self.assertTrue(self._actor_world(0, False, False).virtual('x')['verdict'].startswith('Walks'))
         self.assertEqual(self._actor_world(3, False, True).virtual('x')['verdict'], 'Walks (virtually)')
 
+    def test_virtual_without_a_request_has_no_path(self):
+        # live check 2026-11-30: Cass and Boone (no request, cell not buffered) read "Walks (virtually)"
+        t = self._actor_world(3, False, False)
+        t.live.put(0x92000, bytes(0x28))       # the mover holds no request
+        self.assertEqual(t.virtual('x')['verdict'], 'No path: no pathing request')
+
     def test_door(self):
         mem = Memory()
         square_world(mem)
@@ -348,6 +376,42 @@ class ActorActions(unittest.TestCase):
         self.assertEqual(out['navmeshes'][0]['closedDoorTriangles'], [1])
         self.assertIn('Locked', out['reason'])
         self.assertNotIn('No loaded navmesh', out['reason'])
+
+    def test_door_portal_from_the_navmesh_info_when_the_array_is_empty(self):
+        # live check 2026-11-30 (saloon mesh 0010A1DA): the portal array (+0x58) was empty, the NavMeshInfo listed
+        # the doors (+0x40 array) and the portal triangles kept flag 0x400
+        mem = Memory()
+        square_world(mem)
+        mesh = bytearray(mem.reads([(MESH, nm.NM_SIZE)])[0])
+        struct.pack_into('<III', mesh, nm.NM_DOOR_PORTALS + 4, 0, 0, 0)
+        mem.put(MESH, mesh)
+        info = bytearray(nm.INFO_SIZE)
+        struct.pack_into('<II', info, nm.INFO_DOORS, INFO + 0x100, 1)
+        mem.put(INFO, info)
+        mem.put(INFO + 0x100, struct.pack('<I', DOOR))
+        t1 = struct.pack('<6HI', 0, 2, 3, 0, 0xFFFF, 0xFFFF, nm.TRI_DOOR_PORTAL)
+        mem.put(TRIS, mem.reads([(TRIS, 16)])[0] + t1)
+        base = 0x45000
+        door = bytearray(0x60)
+        struct.pack_into('<I', door, 0x0C, 0xD00D)
+        struct.pack_into('<I', door, nm.REF_BASE, base)
+        struct.pack_into('<I', door, nm.REF_CELL, CELL)
+        struct.pack_into('<3f', door, nm.REF_POS, 10, 90, 10)
+        mem.put(DOOR, door)
+        b = bytearray(0x88)
+        b[4] = nm.FORM_TYPE_DOOR
+        mem.put(base, b)
+        mem.values = lambda exprs, ptr: [0, 0, 0, 3]
+        mem.extra_data = lambda ref, _resolved=None: {'entries': [{'type': 0x2B, 'teleportData': None}]}
+        out = tools(mem).door('door')
+        row = out['navmeshes'][0]
+        self.assertTrue(row['listedByNavMeshInfo'])
+        self.assertEqual(row['doorPortalTriangles'], [1])
+        self.assertIn('0x400', row['portalTrianglesFrom'])
+        self.assertNotIn('No loaded navmesh', out['reason'])
+        tri = tools(mem).navmesh(position=[20, 80, 15])['triangle']
+        self.assertEqual(tri['doorPortal'], {'formId': '%08X' % DOOR})
+        self.assertIn('NavMeshInfo', tri['doorPortalFrom'])
 
 
 class RicherReasons(unittest.TestCase):
@@ -415,6 +479,20 @@ class WarningsAndRender(unittest.TestCase):
         self.assertEqual(fnv_render.TOGGLES['navmesh'][:2], ('ToggleNavMesh', 0x011D6EC4))
         self.assertEqual(fnv_render.TOGGLES['pathing_info'][0], 'TogglePathingInfoFunction')
         self.assertIn('obstacles', fnv_render.ENGINE_TOGGLES)
+
+    def test_navmesh_toggle_is_refused_while_the_nav_root_is_null(self):
+        # live check 2026-11-30: the shipped game leaves xspNavRoot 0x011D6E5C null and ToggleNavMesh then crashes
+        from fnv_mcp.fnv_render import RenderTools, NAV_ROOT
+        mem = Memory()
+        mem.journal = SimpleNamespace(add=lambda e: e)
+        mem.changing = lambda reason: None
+        mem.console = lambda line: self.fail('the console must not run: %s' % line)
+        mem.in_game = lambda: None
+        mem.u32s = lambda addrs: [0 for _ in addrs]
+        with self.assertRaises(ConvError) as ctx:
+            RenderTools(mem).toggle('navmesh')
+        self.assertEqual(ctx.exception.code, 'NOT_AVAILABLE')
+        self.assertEqual(NAV_ROOT, 0x011D6E5C)
 
     def test_obstacles_toggle_needs_allow_unproven_and_flips_the_flag(self):
         from fnv_mcp.fnv_render import RenderTools

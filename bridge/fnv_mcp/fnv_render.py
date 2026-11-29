@@ -47,6 +47,10 @@ TOGGLES = {
 # manager keeps the state at +0x198 (bDrawObstacles). Called only with allow_unproven, guarded.
 OBSTACLE_MANAGER, DRAW_OBSTACLES, DRAW_OBSTACLES_FLAG = 0x006C0720, 0x006C5460, 0x198
 ENGINE_TOGGLES = {'obstacles': 'navmesh obstacle boxes (magenta)'}
+# The navmesh draw attaches to the nav root node xspNavRoot 0x011D6E5C (NavRenderX::AddDrawOnlyNavMeshes 0x006A37A0,
+# SetDraw 0x006A36E0). The shipped game never builds that node: it stays null, and ToggleNavMesh then crashes the
+# game in AddDrawOnlyNavMeshes (live check 2026-11-30, crash at 0x006A38B9). So the toggle runs only when it is set.
+NAV_ROOT = 0x011D6E5C
 # ---- end task 1 ----
 SHADOW_SCENE_NODES = 0x011F91C8
 SCENE_LIGHTS = 0xB4
@@ -71,6 +75,10 @@ class RenderTools:
         if arg is not None and not PLAIN_WORD.fullmatch(str(arg)):
             # the argument goes into a console line (bug hunt 2026-11-18)
             raise ConvError('BAD_ARGUMENTS', 'arg is a plain word or number, not console text.')
+        if name == 'navmesh' and not self.live.u32s([NAV_ROOT])[0]:     # task 1 live check
+            raise ConvError('NOT_AVAILABLE', 'ToggleNavMesh would crash the game: its nav root node (0x011D6E5C) is '
+                            'null, which it always is in the shipped game. Next: fnv_pathing action=navmesh reads the '
+                            'navmesh under a point; fnv_render toggle name=pathing_info shows the pathing text.')
         before = (self.live.reads([(flag, 1)])[0] or b'\0')[0] if flag else None
         self.live.changing('render toggle')
         out = self.live.console('%s%s' % (command, ' %s' % arg if arg else ''))
