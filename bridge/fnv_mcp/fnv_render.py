@@ -32,7 +32,22 @@ TOGGLES = {
     'motion_blur': ('ToggleMotionBlur', None, 'motion blur'),
     'eof_imagespace': ('ToggleEOFImageSpace', None, 'end-of-frame image space effects'),
     'debug_text': ('ToggleDebugText', None, 'the debug text layer (fnv_overlay text) and debug pages'),
+    # ---- task 1 (nt-path-read), R2: pathing draws (fnv_facts.PATHING_FACTS) ----
+    # Cmd_ToggleNavMesh_Execute 0x005BCFE0 (proven): arg 0 off, 1/3 solid, 2 transparent, 4 (default) toggle, 5/6
+    # flip 0x011D6E28 / 0x011D6E29; it sets 0x011D6EC4 while the navmesh draw is on.
+    'navmesh': ('ToggleNavMesh', 0x011D6EC4, 'the navmeshes of the cells around the player (arg 0-6: 0 off, 1 or '
+                                             '3 solid, 2 transparent, 4 toggle)'),
+    # Cmd_TogglePathingInfoFunction_Execute 0x005BD3C0 (proven): flips 0x011D73CC and shows the debug text layer.
+    'pathing_info': ('TogglePathingInfoFunction', 0x011D73CC, 'the pathing debug text'),
+    # ---- end task 1 ----
 }
+# ---- task 1 (nt-path-read), R2: a toggle that is an engine call, not a console command ----
+# NavMeshObstacleManager::GetInstance 0x006C0720 and DrawObstacles(bool) 0x006C5460 (commonlibnv names; the decomp
+# calls the second DebugObstacleManager::SetEnabled; neither is in fnvsym): magenta boxes for every obstacle; the
+# manager keeps the state at +0x198 (bDrawObstacles). Called only with allow_unproven, guarded.
+OBSTACLE_MANAGER, DRAW_OBSTACLES, DRAW_OBSTACLES_FLAG = 0x006C0720, 0x006C5460, 0x198
+ENGINE_TOGGLES = {'obstacles': 'navmesh obstacle boxes (magenta)'}
+# ---- end task 1 ----
 SHADOW_SCENE_NODES = 0x011F91C8
 SCENE_LIGHTS = 0xB4
 NODE_WORLD_POS = 0x8C
@@ -46,10 +61,12 @@ class RenderTools:
     def __init__(self, live):
         self.live = live
 
-    def toggle(self, name, arg=None):
+    def toggle(self, name, arg=None, allow_unproven=False):
         self.live.in_game()
+        if name in ENGINE_TOGGLES:     # task 1 (R2)
+            return self._engine_toggle(name, arg, allow_unproven)
         if name not in TOGGLES:
-            raise ConvError('BAD_ARGUMENTS', 'toggle is one of %s.' % ', '.join(sorted(TOGGLES)))
+            raise ConvError('BAD_ARGUMENTS', 'toggle is one of %s.' % ', '.join(sorted(list(TOGGLES) + list(ENGINE_TOGGLES))))
         command, flag, what = TOGGLES[name]
         if arg is not None and not PLAIN_WORD.fullmatch(str(arg)):
             # the argument goes into a console line (bug hunt 2026-11-18)
@@ -67,6 +84,32 @@ class RenderTools:
                        'The game\'s own console toggle (%s). Run the same toggle again to undo it.' % what,
                        toggle=name, command=command, flagBefore=before, flagAfter=after, on=state,
                        output=out.get('output'))
+
+    # ---- task 1 (nt-path-read), R2 ----
+    def _engine_toggle(self, name, arg, allow_unproven):
+        if not allow_unproven:
+            raise ConvError('UNPROVEN_FUNCTION', 'toggle %s calls NavMeshObstacleManager::GetInstance 0x006C0720 and '
+                            'DrawObstacles 0x006C5460, which have no proven name yet. Next: pass allow_unproven=true '
+                            '(the calls run guarded: a fault returns instead of crashing).' % name)
+        if arg not in (None, '0', '1', 'on', 'off'):
+            raise ConvError('BAD_ARGUMENTS', 'arg for obstacles is on, off, 1 or 0 (none toggles).')
+        got = self.live.link.one('call', '%x' % OBSTACLE_MANAGER, 'ig', '0', '0')
+        if not got.get('ok') or got.get('fault'):
+            raise ConvError('CALL_FAULTED', 'GetInstance 0x006C0720 failed: %s' % (got.get('fault') or got.get('error')))
+        mgr = int(got['eax'], 16)
+        before = (self.live.reads([(mgr + DRAW_OBSTACLES_FLAG, 1)])[0] or b'\0')[0]
+        want = (not before) if arg is None else arg in ('1', 'on')
+        self.live.changing('render toggle')
+        done = self.live.link.one('call', '%x' % DRAW_OBSTACLES, 'vg', '%x' % mgr, '0', '%x' % int(want))
+        if not done.get('ok') or done.get('fault'):
+            raise ConvError('CALL_FAULTED', 'DrawObstacles 0x006C5460 failed: %s' % (done.get('fault') or done.get('error')))
+        after = (self.live.reads([(mgr + DRAW_OBSTACLES_FLAG, 1)])[0] or b'\0')[0]
+        self.live.journal.add({'kind': 'render_toggle', 'toggle': name, 'undo': None})
+        return verdict('DrawObstacles(%s): now %s' % (int(want), 'on' if after else 'off'),
+                       'The obstacle manager draws %s. Run the same toggle again to undo it.' % ENGINE_TOGGLES[name],
+                       toggle=name, command=None, manager='0x%08X' % mgr, flagBefore=before, flagAfter=after,
+                       on=bool(after), output=None)
+    # ---- end task 1 ----
 
     def imagespace(self, modifier, remove=False, strength=1.0):
         self.live.in_game()
@@ -133,7 +176,7 @@ class RenderTools:
 
     def run(self, action, **a):
         if action == 'toggle':
-            return self.toggle(a.get('name'), a.get('arg'))
+            return self.toggle(a.get('name'), a.get('arg'), bool(a.get('allow_unproven')))
         if action == 'imagespace':
             return self.imagespace(a.get('name'), bool(a.get('remove')))
         if action == 'shaders':

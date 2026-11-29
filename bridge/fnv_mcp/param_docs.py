@@ -480,6 +480,11 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                'expect': 'Hex bytes that must currently be at the address; the patch is refused if they differ.',
                'force': 'If true, patch even where another module already changed the bytes (compared with the clean '
                         'exe). Does not override companion hooks.'},
+ 'fnv_pathing': {'action': 'actor (default), navmesh, scan, door, virtual or obstacles.',
+                 'radius': 'navmesh: cover and avoid nodes within (512); scan: actors within (2000).',
+                 'wait': 'scan: seconds between two position samples.',
+                 'allow_unproven': 'obstacles ref: also read the obstacle manager (unproven).',
+                 'limit': 'Rows per page.', 'offset': 'Rows to skip.'},
  'fnv_patch_map': {'include_bytes': 'If true, include the original and patched bytes of each patch. Default false.',
                    'limit': 'Maximum number of patches returned, 1 to 5000. Default 400.'},
  'fnv_perk_entries': {'action': 'start hooks the perk entry-point dispatcher, read lists recorded checks, stop removes '
@@ -609,9 +614,11 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                           'shaders), lights, sky, imagespace_state or lighting.',
                 'allow_unproven': 'For lighting: also run CalculateLightingAtPoint (decomp name) at ref.',
                 'name': 'For toggle: wireframe, sky, grass, trees, leaves, lod, menus, borders, primitives, collision, '
-                        'test_light, motion_blur, eof_imagespace or debug_text. For imagespace: the IMAD form.',
+                        'test_light, motion_blur, eof_imagespace, debug_text, navmesh, pathing_info or obstacles. For '
+                        'imagespace: the IMAD form.',
                 'arg': 'For toggle: an extra argument passed to the console command, when it takes one.',
-                'remove': 'For imagespace: if true, remove the modifier instead of applying it. Default false.'},
+                'remove': 'For imagespace: if true, remove the modifier instead of applying it. Default false.',
+                'allow_unproven': 'toggle obstacles: allow its unproven calls.'},
  'fnv_replay': {'action': 'record (start recording input), stop (write the replay), play (replay one) or list (saved '
                           'replays).',
                 'name': 'For record and play: the replay name.',
@@ -862,10 +869,11 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                   'text': 'For read: keep only warnings containing this text.',
                   'plugin': 'For read: keep only warnings about this plugin.',
                   'source': 'For read: keep only the engine log or the havok log.',
-                  'limit': 'Maximum number of warning lines returned per page. Default 100.',
-                  'offset': 'Number of lines to skip, for paging.',
+                  'limit': 'Warning lines per page.',
+                  'offset': 'Lines to skip.',
                   'brief': 'If true, return a shorter result.',
-                  'top': 'For action=summary: how many of the most repeated messages to list. Default 10.'},
+                  'top': 'For summary: how many of the most repeated messages to list.',
+                  'preset': 'pathing: only pathing warnings, with answers.'},
  'fnv_watch': {'items': 'What to sample: expressions such as player.GetAV Health, or mappings like {eval, ref}, '
                         '{actor_value, ref}, {position: ref}, {mem, path}. With frames, memory-read predicate text, at '
                         'most 16.',

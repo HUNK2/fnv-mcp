@@ -165,7 +165,7 @@ EXAMPLES = {
     'fnv_combat': {'actor': 'GSSunnySmilesREF'},
     'fnv_detection': {'observer': 'GSSunnySmilesREF'},
     'fnv_reaction': {'actor': 'GSSunnySmilesREF'},
-    'fnv_pathing': {'actor': 'GSSunnySmilesREF'},
+    'fnv_pathing': {'action': 'actor', 'actor': 'GSSunnySmilesREF'},
     'fnv_damage_log': {'action': 'read'},
     'fnv_vats_odds': {'target': 'crosshair'},
     'fnv_perk_entries': {'action': 'start', 'entry_point': 0},
@@ -420,6 +420,16 @@ ACTIONS = {
         'text': 'Draw words on screen.',
         'marker': 'Place a visible marker object at a position or reference.',
         'clear': 'Remove the texts and markers this tool made.'},
+    'fnv_pathing': {
+        'actor': "An actor's path and why it fails.",
+        # ---- task 1 (nt-path-read) ----
+        'navmesh': 'The navmesh triangle under a point or ref, or the navmeshes of a cell.',
+        'scan': 'Stuck actors nearby and pairs blocking each other.',
+        'door': 'Why actors will not use a door.',
+        'virtual': 'Will an unloaded actor walk or teleport.',
+        'obstacles': 'Placed objects cutting the navmesh.',
+        # ---- end task 1 ----
+    },
     'fnv_perk_entries': {
         'start': 'Hook the perk entry-point dispatcher, for all entry points or one.',
         'read': 'Each recorded check where a perk changed a value, before and after.',
@@ -495,7 +505,8 @@ ACTIONS = {
         'fade': 'Its fade distances and fade state against the engine rule.',
         'draw': 'Per frame for some frames: reached by the culler, drawn by the renderer.'},
     'fnv_render': {
-        'toggle': "A console render toggle (wireframe, collision, sky...); run it again to undo.",
+        'toggle': "A console render toggle (wireframe, collision, sky, navmesh, pathing_info...); run it again to "
+                  "undo.",
         'imagespace': 'Apply or remove an image-space modifier.',
         'shaders': 'Reload the shaders.',
         'lights': 'The scene lights, nearest first.',
@@ -628,7 +639,7 @@ ACTIONS = {
     'fnv_warnings': {
         'status': 'Is the warning log on, which files, and what to do next.',
         'enable': "Turn the warning log on in xNVSE's config (takes effect at the next start).",
-        'read': 'Warning lines since the mark, filtered and paged.',
+        'read': 'Warning lines since the mark, filtered and paged (preset=pathing: pathing and navmesh lines).',
         'summary': 'Counts by category and plugin, and the most repeated messages.',
         'clear': 'Set the mark at the end of the files.',
         'capture': "Hook the engine's warning function live (mode start, stop, status)."},

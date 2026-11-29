@@ -146,7 +146,7 @@ ACTION_PARAMS = {
     }},
     # task 5 (nt-render): fnv_render state reads and fnv_visibility fade / draw
     'fnv_render': {'actions': {
-        'toggle': {'name', 'arg'},
+        'toggle': {'name', 'arg', 'allow_unproven'},     # allow_unproven: task 1 obstacles toggle
         'imagespace': {'name', 'remove'},
         'shaders': set(),
         'lights': {'ref'},
@@ -201,6 +201,16 @@ ACTION_PARAMS = {
         'reputation': {'name', 'limit'},
         'challenges': {'name', 'limit'},
         'stats': {'name', 'limit'},
+    }},
+    'fnv_pathing': {'actions': {
+        'actor': {'actor'},
+        # ---- task 1 (nt-path-read) ----
+        'navmesh': {'position', 'ref', 'radius', 'limit', 'offset'},
+        'scan': {'radius', 'wait', 'limit', 'offset'},
+        'door': {'ref'},
+        'virtual': {'actor'},
+        'obstacles': {'ref', 'allow_unproven', 'limit', 'offset'},
+        # ---- end task 1 ----
     }},
 }
 

@@ -1636,12 +1636,34 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         return await invoke('fnv_perk_entries', lambda: engine_ai.perk_entries(action, entry_point, limit, value,
                                                                                 actor, filters), action=action)
 
+    from .fnv_navmesh import NavmeshTools      # task 1 (nt-path-read)
+    from .fnv_conv import ConvError, dispatch
+    navmesh_tools = NavmeshTools(agent, engine_ai)
+
     @server.tool(annotations=read)
-    async def fnv_pathing(actor: Ref) -> result_type:
-        """The path an actor is following and why it fails: mover state (building, moving, failed), the pathing
-        request (start and goal with their navmesh triangle, door rules), the solution's path points, the path
-        handler's state (waiting, blocked, avoidance failed) and the reasons found."""
-        return await invoke('fnv_pathing', lambda: engine_ai.pathing(actor))
+    async def fnv_pathing(action: Literal['actor', 'navmesh', 'scan', 'door', 'virtual', 'obstacles'] = 'actor',
+                          actor: Ref | None = None,
+                          # ---- task 1 (nt-path-read) parameters ----
+                          position: XyzFull | None = None, ref: Ref | None = None,
+                          radius: Annotated[float, Field(gt=0, le=20000)] | None = None,
+                          wait: Annotated[float, Field(ge=0, le=5)] = 1.0, allow_unproven: bool = False,
+                          limit: Annotated[int, Field(ge=1, le=500)] = 50, offset: Annotated[int, Field(ge=0)] = 0,
+                          # ---- end task 1 ----
+                          ) -> result_type:
+        """actor: an actor's path and why it fails. navmesh [position|ref]: the triangle under a point, edges, doors,
+        cover, avoid nodes; ref a cell: its navmeshes. scan: stuck actors nearby. door ref: why actors avoid it.
+        virtual actor: walk or teleport when unloaded. obstacles [ref, a cell or an object]: what cuts the navmesh."""
+        def need_actor():
+            if not actor:
+                raise ConvError('INVALID_ARGUMENT', 'action=actor needs actor.')
+            return engine_ai.pathing(actor)
+        table = {'actor': need_actor,
+                 # ---- task 1 (nt-path-read): navmesh, scan, door, virtual, obstacles ----
+                 **navmesh_tools.actions(position=position, ref=ref, actor=actor, radius=radius, wait=wait,
+                                         allow_unproven=allow_unproven, limit=limit, offset=offset),
+                 # ---- end task 1 ----
+                 }
+        return await invoke('fnv_pathing', lambda: dispatch(action, table), 'read', action=action)
 
     @server.tool(annotations=read)
     async def fnv_raycast(start: XyzFull | dict[str, float] | None = None,
@@ -2014,12 +2036,13 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                            plugin: Annotated[str, Field(max_length=100)] | None = None,
                            source: Literal['engine', 'havok'] | None = None,
                            limit: Annotated[int, Field(ge=1, le=500)] = 100, offset: Annotated[int, Field(ge=0)] = 0,
-                           brief: bool = False, top: Annotated[int, Field(ge=1, le=100)] = 10) -> result_type:
+                           brief: bool = False, top: Annotated[int, Field(ge=1, le=100)] = 10,
+                           preset: Literal['pathing'] | None = None) -> result_type:
         """The engine's own warnings, such as "Form (id) in file X has wrong type", missing files and script
         problems. They exist only when xNVSE's config has [Logging] EnableGameErrorLog=1; xNVSE then writes
         falloutnv_error.log (engine) and falloutnv_havok.log (Havok) in the game folder. status: is the setting on,
-        the files, what to do next. enable: set it in xNVSE's config (a file in the MO2 overwrite folder or mod that
-        the game reads; other lines stay); it takes effect at the next game start. read: lines since the mark
+        the files, what to do next. enable: set it in xNVSE's config (MO2 overwrite folder or a mod; other
+        lines stay), from the next start. read [preset=pathing]: lines since the mark
         (since=start: whole files; a number: from that line) with filters category (MASTERFILE, SCRIPTS, MODELS,
         TEXTURES, ANIMATION, AI, Audio, other), text, plugin, source; paged. summary: counts per category and
         plugin, and the most repeated messages with ids and numbers masked. clear: remember the end of the files
@@ -2028,7 +2051,7 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         summary then show the warnings live, with the calling function (fnv_session start turns it on)."""
         return await invoke('fnv_warnings', lambda: warnings_for_live(live).run(
             action, mode=mode, since=since, category=category, text=text, plugin=plugin, source=source, limit=limit,
-            offset=offset, brief=brief, top=top), 'control' if action in ('enable', 'capture') else 'read',
+            offset=offset, brief=brief, top=top, preset=preset), 'control' if action in ('enable', 'capture') else 'read',
             # capture with no mode starts the capture: only mode=status is a read (S7 review I1)
             action='capture_status' if action == 'capture' and mode == 'status' else action)
 
@@ -2234,11 +2257,12 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                          allow_unproven: bool = False) -> result_type:
         """Render controls that still work in retail. toggle name=<wireframe, sky, grass, trees, leaves, lod, menus,
         borders, primitives (trigger and activator volumes drawn), collision, test_light, motion_blur,
-        eof_imagespace, debug_text> [arg]: the game's own console toggle, with its flag before and after; run it
-        again to undo. imagespace name=<IMAD form> [remove]: apply or remove an image-space modifier. shaders:
+        eof_imagespace, debug_text, navmesh, pathing_info, obstacles> [arg]: the game's console toggle, flag before
+        and after; run again to undo. imagespace name=<IMAD form> [remove]: apply or remove an image-space modifier. shaders:
         RefreshShaders. lights [ref]: the scene lights with their positions, nearest to ref first. sky,
         imagespace_state, lighting [ref]: weather, image-space and light state."""
-        # task 5 (nt-render): sky, imagespace_state and lighting read; lighting with allow_unproven calls the engine
+        # task 5 (nt-render): sky, imagespace_state and lighting read; lighting with allow_unproven calls the engine.
+        # task 1 (nt-path-read): every toggle (the obstacles engine toggle too) is act.
         kind = 'read' if action in ('lights', 'sky', 'imagespace_state') or (
             action == 'lighting' and not (allow_unproven and ref)) else 'act'
         return await invoke('fnv_render', lambda: render_tools.run(action, name=name, arg=arg, remove=remove, ref=ref,

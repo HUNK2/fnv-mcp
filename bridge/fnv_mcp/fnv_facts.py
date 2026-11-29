@@ -371,3 +371,73 @@ RENDER_STATE_FACTS = {
                                   'trait, tile, type}'},
 }
 FACTS.update(RENDER_STATE_FACTS)
+# ---- task 1 (nt-path-read): pathing read and draw (fnv_navmesh, fnv_render navmesh toggles, fnv_pathing reasons) ----
+# proof: the fnvsym status of the function (verified.csv), or for a layout where it comes from. live: 'pending' until
+# the live check in docs/history/livecheck-nt-path-read.md settles it.
+def _pf(evidence, proof, address=None, offset=None):
+    fact = {'evidence': evidence, 'proof': proof, 'live': 'pending'}
+    if address is not None:
+        fact['address'] = address
+    if offset is not None:
+        fact['offset'] = offset
+    return fact
+
+
+PATHING_FACTS = {
+    # R2 draws
+    'Cmd_ToggleNavMesh_Execute': _pf('console ToggleNavMesh, arg 0-6 (tesscriptfunctions.cpp)', 'proven', 0x005BCFE0),
+    'navmesh_draw_flag': _pf('set true by ToggleNavMesh while the draw is on (DAT_011d6ec4)', 'decomp', 0x011D6EC4),
+    'Cmd_TogglePathingInfoFunction_Execute': _pf('console TogglePathingInfoFunction (record 0x011900F0)', 'proven',
+                                                 0x005BD3C0),
+    'pathing_info_flag': _pf('flipped by TogglePathingInfoFunction (DAT_011d73cc)', 'decomp', 0x011D73CC),
+    'NavMeshObstacleManager::GetInstance': _pf('commonlibnv Offsets 0x2C0720; decomp static kInstance', 'unproven',
+                                               0x006C0720),
+    'NavMeshObstacleManager::DrawObstacles': _pf('commonlibnv Offsets 0x2C5460; decomp DebugObstacleManager::SetEnabled',
+                                                 'unproven', 0x006C5460),
+    'NavMeshObstacleManager.bDrawObstacles': _pf('commonlibnv; decomp SetEnabled writes enabled at +0x198', 'layout',
+                                                 offset=0x198),
+    'NavMeshObstacleManager.FormIDMap': _pf('commonlibnv NiTMap<form id, ReferenceObstacleArray>', 'layout',
+                                            offset=0x1C),
+    # R6 / R34 navmesh
+    'TESObjectCELL.navMeshArray': _pf('xNVSE STATIC_ASSERT navmeshes 0x064; commonlibnv pNavMeshes', 'layout',
+                                      offset=0x64),
+    'NavMesh.layout': _pf('decomp FNV_STATIC_ASSERT sizeof 264: cell +0x24, vertices +0x28, triangles +0x38, edge info '
+                          '+0x48, door portals +0x58, closed doors +0x68, obstacle map +0xE0, avoid nodes +0xF4, info '
+                          '+0x104', 'layout'),
+    'NavMeshTriangle.layout': _pf('16 bytes: vertices[3], neighbours[3], flags; edge i link bit 1<<i, cover 6 bits '
+                                  'per edge from bit 16, 0x20 skipped, 0x1000 closed door', 'layout'),
+    'NavMeshTriangle::EdgeHasExtraInfo': _pf('flag bit = edge index; then neighbour indexes edge extra info',
+                                             'proven', 0x0068F1D0),
+    'NavMeshTriangle::GetEdgeCoverData': _pf('bits >> (edge*6+16): level & 15, left 16, right 32', 'proven',
+                                             0x00691040),
+    'NavMesh::FindTriangleForLocation': _pf('thiscall (const NiPoint3*, filter 0) -> ushort, 0xFFFF none', 'proven',
+                                            0x00696A50),
+    'NavMeshInfo.layout': _pf('flags +0x08 (0x10 disabled), doors +0x44, navmesh +0x54, sizeof 92', 'layout'),
+    'NavMeshInfo::GetDisabled': _pf('flags +8 & 0x10', 'proven', 0x0068F320),
+    'NavMeshStaticAvoidNode.layout': _pf('40 bytes: position, vector, radius, cost, type, triangle +0x24', 'layout'),
+    'NiTMap.layout': _pf('hash size +4, buckets +8, count +0xC; item next, key, value', 'layout'),
+    # R7 richer reasons
+    'DetailedActorPathHandler.doorState': _pf('DoorHandler::UpdateDoorState 0x009E20C0 (decomp only): 0 idle, 1 '
+                                              'waiting, 2 refused; door at +0xD8', 'decomp', offset=0xD4),
+    'ActorMover.doorFormId': _pf('UpdateDoorState reads mover->doorID', 'decomp', offset=0x2C),
+    'DetailedActorPathHandler.avoidDetect': _pf('PrintCurrentStatus 0x009E8B50 prints it as ":detect %f"', 'proven',
+                                                offset=0x78),
+    'PathingRequest.goalZTolerance': _pf('the goal Z check before the "goal Z difference" warning '
+                                         '(GetSmoothingRandomness 0x0051B860)', 'decomp', offset=0x70),
+    'PathingRequest::CreateRequestForType': _pf('request class per type 0-8', 'unproven', 0x006E2F80),
+    # R26 door
+    'TESObjectDOOR.flags': _pf('cFlags after the three sounds (decomp class order, xNVSE 0x78/0x7C); minimal use '
+                               '0x08 (IsMinimalUse 0x00518000 proven)', 'layout', offset=0x84),
+    'Cmd_CalcLowPathToPoint_Execute': _pf('per door -Locked, -Disabled, -MinUse', 'proven', 0x005C25F0),
+    # R27 virtual
+    'VirtualActorPathHandler.layout': _pf('decomp FNV_STATIC_ASSERT: index +0x14, +0x18, +0x1C', 'layout'),
+    'LowProcess::RunProcessUpdate': _pf('teleport when neither cell is buffered or the player sleeps; not essential',
+                                        'unproven', 0x009125B0),
+    'TESActorBaseData.flags': _pf('base +0x30 + 4; essential 1<<1 (xNVSE GameForms.h)', 'layout', offset=0x34),
+    # R33 obstacles
+    'ObstacleData.layout': _pf('commonlibnv: parent array +0x08, box +0x40, aabb +0x58, active +0x74, navmeshes +0x78; '
+                               'UpdateObstacleActiveStatus 0x006C3440 (proven) sets +0x74', 'layout'),
+    'ReferenceObstacleArray.layout': _pf('commonlibnv: form id +0x08, obstacles +0x0C', 'layout'),
+}
+FACTS.update(PATHING_FACTS)
+# ---- end task 1 ----
