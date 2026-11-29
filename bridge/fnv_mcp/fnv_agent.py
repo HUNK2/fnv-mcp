@@ -674,10 +674,9 @@ class AgentTools:
         if self.data is None:
             return None
         try:
-            from .fnv_save_check import record_baseline
+            from .fnv_save_check import baseline_path, baseline_summary, record_baseline
             b = record_baseline(path, self.data, self.live.project.state_dir, origin='at save')
-            return {'origin': b['origin'], 'quests': {k: {i: v['name'] for i, v in q['variables'].items()}
-                                                      for k, q in b['quests'].items()}}
+            return baseline_summary(b, baseline_path(self.live.project.state_dir, path))
         except Exception as e:  # noqa: BLE001 - a baseline never fails the save
             return {'error': str(e)[:200]}
 

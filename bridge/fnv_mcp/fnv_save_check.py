@@ -151,6 +151,21 @@ def record_baseline(path, data, state_dir, tables=None, origin='at save'):
     return baseline
 
 
+SUMMARY_QUESTS = 25
+HARDCODED_END = 0x800        # form ids below this in the first master are made by the engine, not read from a record
+
+
+def baseline_summary(baseline, path=None):
+    """The short form of a baseline for a save result: the stored file, the quest count, and the variable names
+    (index: name) of the quests of plugin files (.esp; master quests are only counted), at most SUMMARY_QUESTS."""
+    quests = baseline.get('quests') or {}
+    own = sorted(k for k in quests if not k.split(':', 1)[0].lower().endswith('.esm'))
+    shown = {k: {i: v['name'] for i, v in quests[k]['variables'].items()} for k in own[:SUMMARY_QUESTS]}
+    return {'origin': baseline.get('origin'), 'file': str(path) if path else None, 'questCount': len(quests),
+            'quests': shown, 'questsNotShown': len(quests) - len(shown),
+            'note': 'variable names of plugin (.esp) quests only; the file holds every quest'}
+
+
 def compare_variables(saved, now, before=None):
     """Rows for one quest script. saved: {index: float | {'ref': id}} from the save; now: the current table;
     before: the table at save time (baseline) or None."""
@@ -241,6 +256,8 @@ def check(path, data, state_dir, plugin=None, tables=None):
                              'plugin': owner, 'what': 'changed form of a plugin not in the load order now: the game '
                                                       'skips it on load'})
             continue
+        if form < HARDCODED_END:
+            continue            # live 2026-11-30: the player (00000014) and other engine forms have no record
         if not tables.record_exists(owner, local):
             problems.append({'form': fid, 'type': c['type'], 'problem': 'record missing', 'severity': 'error',
                              'plugin': owner, 'what': 'the save changed this form, and %s no longer has it' % owner})

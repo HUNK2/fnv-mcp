@@ -269,7 +269,11 @@ class SaveGateTests(unittest.TestCase):
         allowed, rows = saving_allowed(0, b'\0\0\0\0', 0, 1, dialog)
         self.assertFalse(allowed)
         self.assertEqual(rows[3]['value'], 1009)
-        self.assertTrue(saving_allowed(0, b'\0\0\0\0', 1, 1, dialog)[0])       # the pause menu lets it through
+        allowed, rows = saving_allowed(0, b'\0\0\0\0', 1, 1, [1013] + [0] * 9)  # the pause menu lets it through
+        self.assertTrue(allowed)
+        self.assertEqual(rows[3]['value'], 1013)                            # live 2026-11-30: StartMenu on top
+        self.assertTrue(rows[3]['note'].startswith('skipped'))
+        self.assertIsNone(saving_allowed(0, b'\0\0\0\0', 0, 1, ok)[1][3]['note'])
         self.assertTrue(saving_allowed(0, b'\0\0\0\0', 0, 0, dialog)[0])       # no interface key: menus read 0
         self.assertTrue(saving_allowed(0, b'\0\0\0\0', 0, 1, [3] + [0] * 9)[0])
         self.assertIsNone(saving_allowed(None, b'\0\0\0\0', 0, 1, ok)[0])
@@ -514,18 +518,63 @@ class PluginDiffTests(unittest.TestCase):
 
     def test_unloaded_refs_are_not_loaded_and_actors_walk(self):
         live = world()
-        live.mem.block(0x4100, 0x40)
+        live.mem.block(0x4100, 0x48).block(0x6000, 0x40)
+        live.mem.u32(0x4100 + 0x40, 0x6000)                 # parent cell, attached (state 6)
+        live.mem.put(0x6000 + 0x26, b'\x06')
         live.forms[0x4100] = ('01000013', 0x3B, 0)
         live.refs['01000013'] = 0x4100
         live.vals.update({'GetPos X': 500.0, 'GetPos Y': 0.0, 'GetPos Z': 0.0})
         data = self.RefData([('01000011', 'REFR', 0), ('01000012', 'REFR', 0x400), ('01000013', 'ACHR', 0)])
-        out = SavesCellsTools(FakeAgent(live), data=data, social=object()).plugin_live_diff('My.esp')
+        out = SavesCellsTools(FakeAgent(live, cells=[0x6000]), data=data, social=object()).plugin_live_diff('My.esp')
         status = {r['formId']: r['status'] for r in out['rows']}
         self.assertEqual(status, {'01000011': 'not loaded', '01000012': 'missing', '01000013': 'same'})
         actor = next(r for r in out['rows'] if r['formId'] == '01000013')
         self.assertIsNone(actor['changed'])
+        self.assertTrue(actor['cellLoaded'])
         self.assertEqual(actor['walked']['moved'], 500.0)
         self.assertIn('1 of 3', out['verdict'])
+
+    def test_a_ref_in_memory_in_a_cell_that_is_not_attached(self):
+        # live 2026-11-30: a plugin's refs in unloaded cells resolve, with no 3D; they read "not loaded", not "same"
+        live = world()
+        live.mem.block(0x4200, 0x48).block(0x6100, 0x40)
+        live.mem.u32(0x4200 + 0x40, 0x6100)                 # parent cell not in the loaded grid
+        live.forms[0x4200] = ('01000021', 0x3A, 0)
+        live.refs['01000021'] = 0x4200
+        live.vals.update({'GetPos X': 0.0, 'GetPos Y': 0.0, 'GetPos Z': 0.0})
+        data = self.RefData([('01000021', 'REFR', 0)])
+        out = SavesCellsTools(FakeAgent(live, cells=[0x6000]), data=data, social=object()).plugin_live_diff('My.esp')
+        row = out['rows'][0]
+        self.assertEqual((row['status'], row['cellLoaded']), ('not loaded', False))
+        self.assertIn('in memory', row['why'])
+
+    def test_initially_disabled_refs_and_unloaded_cells(self):
+        # live 2026-11-30 (plugin=FalloutNV.esm): initially disabled refs read disabled in memory, and exterior
+        # cells of an unloaded worldspace area have no form; neither is a change or missing
+        live = world()
+        live.mem.block(0x4300, 0x48).block(0x6000, 0x40)
+        live.mem.u32(0x4300 + 0x40, 0x6000)
+        live.mem.put(0x6000 + 0x26, b'\x06')
+        live.forms[0x4300] = ('01000031', 0x3A, 0x800)
+        live.refs['01000031'] = 0x4300
+        live.vals.update({'GetPos X': 0.0, 'GetPos Y': 0.0, 'GetPos Z': 0.0})
+        data = self.RefData([('01000031', 'REFR', 0x800)])
+        rows = data.record_find()['results'] + [{'formId': '01000032', 'type': 'CELL', 'editorId': 'Far',
+                                                  'winner': 'My.esp'},
+                                                 {'formId': '01000033', 'type': 'GMST', 'editorId': 'sX',
+                                                  'winner': 'My.esp'}]
+        data.record_find = lambda plugin=None, limit=25, offset=0: {'results': rows[offset:offset + limit]}
+
+        class Social:
+            def form_live_diff(self, form):
+                raise LiveError('FORM_NOT_FOUND', 'No form for %r in the running game' % form)
+        out = SavesCellsTools(FakeAgent(live, cells=[0x6000]), data=data, social=Social()).plugin_live_diff('My.esp')
+        status = {r['formId']: r['status'] for r in out['rows']}
+        self.assertEqual(status, {'01000031': 'same', '01000032': 'not loaded', '01000033': 'not compared'})
+        data.refs = [('01000031', 'REFR', 0)]                # the file has it enabled: disabled is a change
+        out = SavesCellsTools(FakeAgent(live, cells=[0x6000]), data=data, social=Social()).plugin_live_diff('My.esp')
+        ref_row = next(r for r in out['rows'] if r['formId'] == '01000031')
+        self.assertEqual(ref_row['changed'], [{'field': 'disabled', 'plugin': False, 'live': True}])
 
     def test_work_is_capped_and_rows_page(self):
         live = world()
@@ -606,6 +655,32 @@ class SaveCheckTests(unittest.TestCase):
                          ('a', 'inserted', 4))
         self.assertTrue(second['baseline'].startswith('used (at save'))
         self.assertEqual(second['baselineOrigin'], 'at save')
+
+    def test_quest_flags_drop_the_runtime_starts_enabled_bit(self):
+        from fnv_mcp.fnv_social import quest_file_flags
+        self.assertEqual(quest_file_flags(17), 1)      # running, start game enabled: as the file's 1
+        self.assertEqual(quest_file_flags(16), 0)      # stopped: differs from the file's 1
+        self.assertEqual(quest_file_flags(0x0D), 0x0D)
+
+    def test_engine_forms_are_not_missing_records(self):
+        # live 2026-11-30: the player (00000014) is changed in every save and has no record in FalloutNV.esm
+        raw = Path(self.save).read_bytes()
+        Path(self.save).write_bytes(raw.replace(struct.pack('<I', 0x01000DEF), struct.pack('<I', 0x14)))
+        tables = self.Tables({3: {'name': 'a', 'type': 'float'}})
+        tables.record_exists = lambda plugin, local: local >= fnv_save_check.HARDCODED_END
+        out = fnv_save_check.check(self.save, None, self.tmp, tables=tables)
+        self.assertEqual(out['perPlugin'][0]['forms'] if out['perPlugin'][0]['plugin'] == 'FalloutNV.esm' else
+                         out['perPlugin'][1]['forms'], 1)          # the player ref was read, then skipped
+        self.assertFalse([p for p in out['problems'] if p['problem'] == 'record missing'])
+
+    def test_save_result_summary_keeps_plugin_quests_only(self):
+        baseline = {'origin': 'at save', 'quests': {
+            'FalloutNV.esm:000ABC': {'script': 'x', 'variables': {'1': {'name': 'big', 'type': 'float'}}},
+            'Test.esp:000801': {'script': 'y', 'variables': {'1': {'name': 'a', 'type': 'float'},
+                                                             '2': {'name': 'b', 'type': 'float'}}}}}
+        out = fnv_save_check.baseline_summary(baseline, Path('x.json'))
+        self.assertEqual(out['quests'], {'Test.esp:000801': {'1': 'a', '2': 'b'}})
+        self.assertEqual((out['questCount'], out['questsNotShown'], out['origin']), (2, 1, 'at save'))
 
     def test_dropped_and_retyped_without_a_baseline(self):
         dropped = fnv_save_check.check(self.save, None, self.tmp,

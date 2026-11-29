@@ -24,6 +24,7 @@ FORM_SIGNATURES = {0x06: 'GLOB', 0x07: 'CLAS', 0x08: 'FACT', 0x11: 'SCPT', 0x39:
                    0x49: 'PACK', 0x55: 'FLST', **REF_TYPES}
 FORM_DELETED, FORM_DISABLED, FORM_TEMPORARY = 0x20, 0x800, 0x4000
 RECORD_PERSISTENT = 0x400                   # a REFR record flag: the ref is always in memory, whatever cell is loaded
+RECORD_INITIALLY_DISABLED = 0x800           # a REFR record flag: the ref starts disabled (same bit as the form's)
 PLUGIN_DIFF_MAX = 2000                      # records compared per plugin= call (each costs companion round trips)
 ACTOR_REF_TYPES = ('ACHR', 'ACRE')
 PLACED_TYPES = ('REFR', 'ACHR', 'ACRE', 'PGRE', 'PMIS')
@@ -83,8 +84,8 @@ def _undo_cell_detach(live, entry, undo):
         return {'undone': False, 'reason': '%s is no longer a cell at that address: nothing written' % cell}
     found = read_extras(live, r['ptr'] + _O['TESObjectCELL.extraList']).get(EXTRA_DETACH_TIME)
     if not found:
-        return {'undone': False, 'reason': 'cell %s has no detach time now: it has already reset; nothing to undo'
-                % cell}
+        return {'undone': False, 'reason': 'cell %s has no detach time now (it is loaded, or it has already reset): '
+                'nothing to undo, nothing written' % cell}
     node, value, _ = found
     if value != DETACH_FORCED:
         return {'undone': False, 'reason': 'the detach time of %s is %s, not the -1 ResetInterior set: the cell has '
@@ -122,9 +123,10 @@ def saving_allowed(life_state, ai_bytes, start_menu_flags, key, stack):
             entry0 = stack[0]
     rows.append(_gate('start menu flag 1 (pause menu) lets the save through at once', None if pause is None else True,
                       {'flag1': pause}, 'not a refusal: when set, the two menu tests below are skipped'))
-    rows.append(_gate('top menu id is 0 or 3', None if top is None else (pause or top in (0, 3)), top))
+    skipped = 'skipped: the pause menu flag lets the save through' if pause else None
+    rows.append(_gate('top menu id is 0 or 3', None if top is None else (pause or top in (0, 3)), top, skipped))
     rows.append(_gate('menu mode type (menu stack entry 0) is 0 or 3', None if entry0 is None else
-                      (pause or entry0 in (0, 3)), entry0))
+                      (pause or entry0 in (0, 3)), entry0, skipped))
     refusals = [r for r in rows if r['passed'] is False]
     if refusals:
         return False, rows
@@ -311,7 +313,9 @@ class SavesCellsTools:
         state = state[0] if state else None
         if interior:
             in_place = cell == interior
-            where = _gate('the reference is in the current interior (only it runs while inside)', in_place, None,
+            names = self.live.form_ids([cell, interior])
+            where = _gate('the reference is in the current interior (only it runs while inside)', in_place,
+                          {'cell': (names[0] or {}).get('formId'), 'currentInterior': (names[1] or {}).get('formId')},
                           'the player is in another interior: refs elsewhere run only once their cell is loaded '
                           'again')
         else:
@@ -320,10 +324,13 @@ class SavesCellsTools:
                           {'inGrid': cell in loaded, 'state': state},
                           'TES::RunScripts runs only grid cells whose state is 6 (attached)')
         data = self.live.u32s([cell + FACTS['TESObjectCELL.loadedData.scriptedRefs']['offset']])[0]
-        listed = ref in set(self.live.walk_list(data + 0x4C, 4000)) if data else False
+        items = self.live.walk_list(data + 0x4C, 4000) if data else []
+        listed = ref in set(items)
         return [where, _gate("the reference is on its cell's scripted-reference list", listed if data else
-                             (False if in_place else None), None, 'the list at loaded data +0x4C is the one the '
-                             'cell walk reads; a cell with no loaded data runs nothing')]
+                             (False if in_place else None),
+                             {'listLength': len(items)} if data else {'loadedData': None},
+                             'the list at loaded data +0x4C is the one the cell walk reads; a cell with no loaded '
+                             'data runs nothing')]
 
     def _why_script(self, r, global_gate):
         ptr = r['ptr']
@@ -462,7 +469,8 @@ class SavesCellsTools:
                    undoable=bool(undo))
         return verdict('%s is marked to reset on its next load' % head.get('formId'),
                        'ResetInterior (Cmd_ResetInterior_Execute, proven) set its detach time to -1. Leave the cell and '
-                       'come back (or load it again) to see the reset. %s' % (
+                       'come back (or load it again): HandleExpiredReferences then resets it (actors, doors, the '
+                       'containers that respawn); items moved by hand are not put back. %s' % (
                            'fnv_undo writes the old detach time back while the cell is the same object and still '
                            'marked; after the reset there is nothing to undo.' if undo else
                            'Not undoable: the cell had no detach time before, or was already marked.'), **out)
@@ -576,6 +584,7 @@ class SavesCellsTools:
             start += 1000
         truncated = len(records) > PLUGIN_DIFF_MAX
         records = records[:PLUGIN_DIFF_MAX]
+        self._attached = self._attached_cells()
         rows = [self._plugin_row(plugin, rec) for rec in records]
         order = {'missing': 0, 'changed': 1, 'overridden': 2, 'not loaded': 3, 'not compared': 4, 'same': 5}
         rows.sort(key=lambda row: (order.get(row['status'], 6), row['formId'] or ''))
@@ -585,8 +594,9 @@ class SavesCellsTools:
         bad = counts.get('missing', 0) + counts.get('changed', 0)
         reason = ('Each record against memory now, worst first: missing (not in the game), changed (fields or a placed '
                   'reference moved, disabled or deleted), overridden (a later plugin wins), not loaded (a reference '
-                  'of a cell that is not loaded), not compared (no field the tool reads), same. Actors move by '
-                  'themselves: their position is shown, never counted as a change.')
+                  'of a cell that is not attached: not in memory, or in memory and as the file), not compared (no '
+                  'field the tool reads), same. Actors move by themselves: their position is shown, never counted '
+                  'as a change.')
         if truncated:
             reason += (' Only the first %d records were compared (the plugin has more). Next: fnv_form_live_diff '
                        'form=<id> for one record, or fnv_crawl for a whole plugin.' % PLUGIN_DIFF_MAX)
@@ -595,15 +605,34 @@ class SavesCellsTools:
                        plugin=plugin, counts=counts, truncated=truncated, recordsCompared=len(rows),
                        **page(rows, limit, offset))
 
-    def _persistent(self, form_id):
-        """The REFR record's persistent flag from the record index, or None when it cannot be read."""
+    def _attached_cells(self):
+        """The cells whose references run now: the current interior, else the grid cells in state 6 (attached).
+        None when they cannot be read."""
+        try:
+            tes = self.live.u32s([self.agent.TES])[0]
+            interior = self.live.u32s([tes + 0x34])[0] if tes else None
+            if interior:
+                return {interior}
+            cells = list(self.agent.loaded_cells())
+            states = self.live.reads([(c + _O['TESObjectCELL.IsAttached'], 1) for c in cells]) if cells else []
+            return {c for c, st in zip(cells, states) if st and st[0] == 6}
+        except Exception:  # noqa: BLE001 - unknown: rows say nothing about their cell
+            return None
+
+    def _record_flags(self, form_id):
+        """The winning record's flags from the record index, or None when they cannot be read."""
         try:
             entries = self.data._active()[0]
             owner, local = self.data._resolve(entries, form_id)
             row = self.data._winner_row(entries, 'flags', owner, local)
         except Exception:  # noqa: BLE001 - an index without the row: unknown
             return None
-        return bool(row[0] & RECORD_PERSISTENT) if row and row[0] is not None else None
+        return row[0] if row and row[0] is not None else None
+
+    def _persistent(self, form_id):
+        """The REFR record's persistent flag from the record index, or None when it cannot be read."""
+        flags = self._record_flags(form_id)
+        return None if flags is None else bool(flags & RECORD_PERSISTENT)
 
     def _plugin_row(self, plugin, rec):
         row = {'formId': rec.get('formId'), 'type': rec.get('type'), 'editorId': rec.get('editorId'),
@@ -615,6 +644,14 @@ class SavesCellsTools:
             diff = self.social.form_live_diff(rec['formId'])
         except LiveError as e:
             if e.code in ('REF_NOT_FOUND', 'FORM_NOT_FOUND', 'NOT_FOUND'):
+                if rec.get('type') == 'GMST':
+                    # live 2026-11-30: some master settings have no form in the running game
+                    return {**row, 'status': 'not compared', 'why': 'no form for this game setting in the running '
+                            'game; fnv_setting_info reads settings by name'}
+                if rec.get('type') == 'CELL':
+                    # live 2026-11-30: exterior cells of a worldspace area that is not loaded have no form
+                    return {**row, 'status': 'not loaded', 'why': 'an exterior cell is in memory only while its '
+                            'part of the worldspace is loaded: %s' % e}
                 return {**row, 'status': 'missing', 'why': str(e)}
             return {**row, 'status': 'not compared', 'why': str(e)}
         except Exception as e:  # noqa: BLE001 - one bad record does not stop the plugin
@@ -639,8 +676,11 @@ class SavesCellsTools:
         changed = []
         if flags & FORM_DELETED:
             changed.append({'field': 'deleted', 'plugin': False, 'live': True})
-        if flags & FORM_DISABLED:
-            changed.append({'field': 'disabled', 'plugin': None, 'live': True})
+        record_flags = self._record_flags(row['formId'])
+        file_disabled = None if record_flags is None else bool(record_flags & RECORD_INITIALLY_DISABLED)
+        if bool(flags & FORM_DISABLED) != bool(file_disabled) and (file_disabled is not None or flags & FORM_DISABLED):
+            # live 2026-11-30: refs the plugin marks initially disabled are disabled in memory: not a change
+            changed.append({'field': 'disabled', 'plugin': file_disabled, 'live': bool(flags & FORM_DISABLED)})
         moved = None
         if built and all(isinstance(v, (int, float)) for v in pos):
             far = max(abs(a - b) for a, b in zip(built, pos))
@@ -651,6 +691,14 @@ class SavesCellsTools:
             changed.append(moved)
         status = 'changed' if changed else 'overridden' if overridden else 'same' if built else 'not compared'
         out = {**row, 'status': status, 'changed': changed or None}
+        attached = getattr(self, '_attached', None)
+        if attached is not None:
+            cell = self.live.u32s([r['ptr'] + _O['TESObjectREFR.parentCell']])[0]
+            out['cellLoaded'] = bool(cell) and cell in attached
+            if status == 'same' and not out['cellLoaded']:
+                # live 2026-11-30: refs of unloaded cells can stay in memory (a plugin's refs, persistent refs)
+                out.update(status='not loaded', why='in memory and as the file, but its cell is not attached: '
+                           'nothing runs on it now')
         if moved and row['type'] in ACTOR_REF_TYPES:
             out['walked'] = moved            # informational: an actor's position is its AI's, not a change
         return out

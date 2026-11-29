@@ -744,7 +744,12 @@ class FnvService:
         from .fnv_data import DataTools
 
         def action():
-            out = fnv_save_check.check(self._save_path(save), DataTools(self.project), self.project.state_dir, plugin)
+            path = self._save_path(save)
+            if not path.is_file():
+                from .fnv_conv import ConvError
+                raise ConvError('SAVE_NOT_FOUND', 'No save file %s. Next: fnv_test_save action=list names the test '
+                                'saves.' % path.name)
+            out = fnv_save_check.check(path, DataTools(self.project), self.project.state_dir, plugin)
             if out['errors']:
                 text = '%d problems that break this save with the plugins now' % out['errors']
             elif out['baselineOrigin'] is None:
@@ -763,6 +768,9 @@ class FnvService:
 
         def action():
             path = self._save_path(save)
+            if not path.is_file():
+                raise ConvError('SAVE_NOT_FOUND', 'No save file %s. Next: fnv_test_save action=list names the test '
+                                'saves.' % path.name)
             try:
                 b = fnv_save_check.record_baseline(path, DataTools(self.project), self.project.state_dir,
                                                    origin='baseline action')
@@ -774,8 +782,7 @@ class FnvService:
             return {'verdict': 'Baseline recorded for %d quest scripts of %s' % (len(b['quests']), path.name),
                     'reason': 'fnv_save_inspect action=check compares these tables with the scripts of later builds '
                               'to find shifted variables.',
-                    'file': fnv_save_check.baseline_path(self.project.state_dir, path).name,
-                    'quests': {k: {i: v['name'] for i, v in q['variables'].items()} for k, q in b['quests'].items()}}
+                    **fnv_save_check.baseline_summary(b, fnv_save_check.baseline_path(self.project.state_dir, path))}
         return self.run('fnv_save_inspect', action)
 
     def save_diff(self, before, after, types=None, forms=None, limit=200):
