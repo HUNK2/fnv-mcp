@@ -128,7 +128,7 @@ class WaitTimeoutMessageTests(unittest.TestCase):
         wait = fnv_time.WaitFor.__new__(fnv_time.WaitFor)
         snap = {'held': False, 'fixedFps': 0, 'realFps': 60, 'multiplier': 1.0}
         wait.control = SimpleNamespace(require_game=lambda: 1, ensure_gate=lambda: None, snapshot=lambda measure=False: snap)
-        wait.base_frame = lambda timeout: 100
+        wait.base_frame = lambda timeout, held=False: 100
         wait.until_long = lambda text, limit, snap, timeout: {'met': False, 'frames': 3600, 'frame': 3700,
                                                               'predicateOps': 3}
         with self.assertRaises(ConvError) as cm:
