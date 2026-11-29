@@ -189,7 +189,8 @@ class RenderTools:
                 return self.state.sky()
             if action == 'imagespace_state':
                 return self.state.imagespace_state()
-            return self.state.lighting(a.get('ref'), bool(a.get('allow_unproven')))
+            return self.state.lighting(a.get('ref'), bool(a.get('allow_unproven')),
+                                       offset=int(a.get('offset') or 0))     # integration: pages of 64
         # ---- end task 5 block ----
         raise ConvError('UNKNOWN_ACTION', 'Unknown action %r. Valid: toggle, imagespace, shaders, lights, sky, '
                         'imagespace_state, lighting.' % action)

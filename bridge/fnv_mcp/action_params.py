@@ -152,7 +152,7 @@ ACTION_PARAMS = {
         'lights': {'ref'},
         'sky': set(),
         'imagespace_state': set(),
-        'lighting': {'ref', 'allow_unproven'},
+        'lighting': {'ref', 'allow_unproven', 'offset'},
     }},
     'fnv_visibility': {'common': {'ref'}, 'actions': {
         'check': set(),

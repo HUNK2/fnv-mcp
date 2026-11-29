@@ -64,7 +64,7 @@ LIGHT_GEOMETRY, LIGHT_SHADOW, LIGHT_SOURCE = 0xE0, 0xEC, 0xF8
 NODE_WORLD_POS = 0x8C
 CALCULATE_LIGHTING_AT_POINT = 0x00B5B4D0
 LIGHTS_MAX, LIT_GEOMETRY_MAX = 512, 1024   # list walk bounds (one pipe read per step)
-LIGHT_SCRATCH = 0xE80              # 12 bytes of the agent's shared scratch (other users: 0x200..0x800, 0xF00)
+LIGHT_SCRATCH = 0xE80              # 12 bytes of the agent scratch (others: 0x200..0x800, 0xC00 navmesh, 0xC40 pathact, 0xF00)
 
 # ------------------------------------------------------------------------------------------------------------ fade
 REF_RENDER, RENDER_ROOT = 0x64, 0x14
@@ -406,7 +406,7 @@ class RenderStateTools:
             steps += 1
         return out, capped
 
-    def lighting(self, ref=None, allow_unproven=False, limit=64):
+    def lighting(self, ref=None, allow_unproven=False, limit=64, offset=0):
         self.live.in_game()
         ssn = self.live.u32s([SHADOW_SCENE_NODES])[0]
         if not ssn:
@@ -474,7 +474,7 @@ class RenderStateTools:
                        "reference's geometry; shadow flag +0xEC as AppendLightStats 0x00B5C7D0 counts it. Decomp "
                        'layouts, live: pending. The lit-geometry lists are walked only with ref (at most %d '
                        'nodes each; lightsRef is null when a capped list did not hold it).' % LIT_GEOMETRY_MAX,
-                       lights=page(rows, limit), lightsWalkCapped=lights_capped, shadowCasters=len(casters), fog=fog, lightAtRef=point, lightAtRefReason=point_reason,
+                       lights=page(rows, limit, offset), lightsWalkCapped=lights_capped, shadowCasters=len(casters), fog=fog, lightAtRef=point, lightAtRefReason=point_reason,
                        uses=['ShadowSceneNode *0x011F91C8 +0xB4 lights, +0x134 BSFogProperty (+0x2C start, +0x30 '
                              'end, +0x54 color, +0x60 alpha)', 'ShadowSceneLight +0xE0 lit geometry, +0xEC shadow, '
                              '+0xF8 NiLight (checked live)'])

@@ -497,3 +497,4 @@ PATH_ACT_FACTS = {
                                 'evidence': 'origin position +0x10, destination position +0x38 (PathingLocation +4 at '
                                             '+0x0C / +0x34, as fnv_pathing actor reads them)'},
 }
+FACTS.update(PATH_ACT_FACTS)     # integration: like the other task blocks, so fnv_guide engine finds them

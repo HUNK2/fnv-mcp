@@ -40,7 +40,7 @@ REFR_CELL = 0x40           # TESObjectREFR parent cell
 CELL_FLAGS = 0x24          # TESObjectCELL flags byte, bit 0 interior
 CELL_WORLD = 0xC0          # TESObjectCELL world space (exteriors)
 SAME_GOAL = 32.0           # a request destination this close (x, y) to the goal is the goal's request
-GOAL_BUFFER = 0xC00        # offset in the agent's scratch buffer for the NiPoint3 goal (perk evaluate uses +0x800)
+GOAL_BUFFER = 0xC40        # agent scratch offset for the NiPoint3 goal, 12 bytes (integration: fnv_navmesh uses 0xC00..0xC0C)
 
 SEL_ECX = 1
 SEL_ARG = {i: 2 + i for i in range(8)}

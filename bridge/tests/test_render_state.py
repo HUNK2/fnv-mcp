@@ -333,6 +333,25 @@ class LightingTests(unittest.TestCase):
         t.eyes = Eyes()
         return live, t, ref
 
+    def test_lighting_pages_with_offset(self):
+        live, t, ref = self.build()
+        out = t.lighting('%X' % ref, offset=1)
+        self.assertEqual((out['lights']['total'], out['lights']['offset'], out['lights']['count']), (2, 1, 1))
+        self.assertEqual(out['lights']['rows'][0]['sceneLight'], t.lighting('%X' % ref)['lights']['rows'][1]['sceneLight'])
+
+    def test_render_run_passes_offset_to_lighting(self):
+        from fnv_mcp.fnv_render import RenderTools
+        seen = {}
+
+        class State:
+            def lighting(self, ref, allow_unproven, offset=0):
+                seen.update(ref=ref, allow_unproven=allow_unproven, offset=offset)
+                return {}
+        tools = RenderTools.__new__(RenderTools)
+        tools.state = State()
+        tools.run('lighting', ref='player', allow_unproven=False, offset=64)
+        self.assertEqual(seen, {'ref': 'player', 'allow_unproven': False, 'offset': 64})
+
     def test_lights_on_ref_shadows_and_fog(self):
         live, t, ref = self.build()
         out = t.lighting('%X' % ref)

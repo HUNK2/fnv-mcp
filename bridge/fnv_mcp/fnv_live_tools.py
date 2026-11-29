@@ -2279,19 +2279,21 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                          arg: Annotated[str, Field(max_length=40)] | None = None,
                          remove: bool = False,
                          ref: Ref | None = None,
-                         allow_unproven: bool = False) -> result_type:
+                         allow_unproven: bool = False,
+                         offset: Annotated[int, Field(ge=0)] = 0) -> result_type:
         """Render controls that still work in retail. toggle name=<wireframe, sky, grass, trees, leaves, lod, menus,
         borders, primitives (trigger and activator volumes drawn), collision, test_light, motion_blur,
         eof_imagespace, debug_text, navmesh, pathing_info, obstacles> [arg]: the game's console toggle, flag before
         and after; run again to undo. imagespace name=<IMAD form> [remove]: apply or remove an image-space modifier. shaders:
         RefreshShaders. lights [ref]: the scene lights with their positions, nearest to ref first. sky,
-        imagespace_state, lighting [ref]: weather, image-space and light state."""
+        imagespace_state, lighting [ref, offset]: weather, image-space and light state."""
         # task 5 (nt-render): sky, imagespace_state and lighting read; lighting with allow_unproven calls the engine.
         # task 1 (nt-path-read): every toggle (the obstacles engine toggle too) is act.
         kind = 'read' if action in ('lights', 'sky', 'imagespace_state') or (
             action == 'lighting' and not (allow_unproven and ref)) else 'act'
         return await invoke('fnv_render', lambda: render_tools.run(action, name=name, arg=arg, remove=remove, ref=ref,
-                                                                   allow_unproven=allow_unproven), kind)
+                                                                   allow_unproven=allow_unproven, offset=offset),
+                            kind)
 
     @server.tool(annotations=act)
     async def fnv_shader(action: Literal['compile', 'engine_list', 'engine_show', 'template', 'effect_add',
