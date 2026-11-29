@@ -38,10 +38,12 @@ convention, argument order, al = accepted), `TESObjectREFR.parentCell`, `TESObje
 ## 2. record (R15)
 
 Calls:
-- `fnv_pathing action=record seconds=10`. The call blocks for its window, so the paths must be asked for while it
-  runs: in an in-process script, start `record` on a worker thread and, during the window, call `goto` three times
-  (three NPCs, three goals, one goal unreachable: a point inside a closed room or on a roof). Without a script,
-  record while NPCs walk on their own (packages) near the player.
+- `fnv_pathing action=record_start`, then `goto` three times (three NPCs, three goals, one goal unreachable: a
+  point inside a closed room or on a roof), wait 5 s, `fnv_pathing action=record_read`, then `action=record_stop`.
+  While it runs, `record_start` again and `record seconds=5` must answer `BUSY`; after the stop, `record_read`
+  answers `NOT_RECORDING`.
+- The one-shot form: `fnv_pathing action=record seconds=10` while NPCs walk on their own (packages).
+- `fnv_pathing action=queue` without seconds while the recording runs: the histogram of the recording so far.
 - Same with `actor=<npc>` (the hooks get filters: mover in ecx, actor in arg0).
 - Same with `allow_unproven=true`.
 
@@ -52,7 +54,10 @@ Pass:
 - With allow_unproven: rows of kind `request` (origin, destination positions match the goal) and `result` with a
   failure code 1 to 4 (`meaning`) for the unreachable one, 5 or 6 for the others.
 - `fnv_profile action=frame` before and during a record: frame time within 1 percent.
-- No `fnvmcp_path_*` hook left afterwards (`fnv_hooks action=list`).
+- No `fnvmcp_path_*` hook left after `record_stop` or a one-shot `record` (`fnv_hooks action=list`); between
+  `record_start` and `record_stop` they are listed.
+- `lost` is 0 in a normal window. To see the overflow count, record 60 s in a busy exterior without reading: when
+  more than 4096 builds happen, `lost` is set and the reason says the counts are lower bounds.
 
 Settles: `ActorMover::SetGoal`, `ActorMover::SetGoalAndAngle` (argument layout: snapshot of arg 0 = NiPoint3,
 radius at arg 3 / arg 4), `PathBuilder::BuildDetailedPath` (arg 0 = Actor*, which thread), `ActorMover.actor`
@@ -62,10 +67,21 @@ the fact's `live` to the date and what was seen.
 
 ## 3. route (R17)
 
+Crash risk (review I1): the command's last-segment break line is "Could not find navmesh path from Door %s
+(0x%08x) to Goal" with no arguments. Formatted by the game, it reads a stack word as a string pointer and can fault.
+The tool never lets the game format: it hooks PrintToConsole 0x00703C00 with action skip for the command, records
+each call (format pointer, argument words, a snapshot of the 4th argument) and formats the lines in the bridge. If
+the hook cannot be placed it refuses with `ROUTE_UNSAFE` and does not run the command. Still run the broken-to-Goal
+case below on a throwaway save with `fnv_crash action=capture_on` first, and record the outcome in
+`PATH_ACT_FACTS['Cmd_CalcLowPathToPoint_Execute']` and `['PrintToConsole (route skip hook)']`.
+
 Calls:
 - Player inside the Goodsprings saloon: `fnv_pathing action=route to=<a ref inside the general store>` (for
   example its shopkeeper `GSChetREF`).
 - `fnv_pathing action=route to=<a ref in the same room>`.
+- The broken-to-Goal case: a goal ref inside a reachable cell but on a navmesh island that is not connected to the
+  door (a ref placed with `fnv_place` on a roof or a sealed room of that cell). Pass: no crash, `segments[-1].found`
+  false, `output` has the "... to Goal" line (its door name may read `?`).
 - A goal with no navmesh path: a ref in a sealed test cell with no navmesh (or a cell whose navmesh is not
   connected); also `to=<ref in another worldspace with no door chain>` for `No Path found.`
 
@@ -75,6 +91,8 @@ Pass:
 - Same room: one segment, no door.
 - Broken: `verdict` "The route ... breaks" naming the door pair, or "No door path".
 - `unparsed` is empty (every line the command printed was understood); if not, add the line form to `parse_route`.
+- During the call nothing is printed in the game console (the skip hook), and afterwards `fnv_hooks action=list`
+  shows no `fnvmcp_route_print` hook. The door flags (`-Locked`, `-Disabled`, `-MinUse`) come from the snapshot.
 
 Settles: `Cmd_CalcLowPathToPoint_Execute` (three integer parameters required, output through PrintToConsole is
 captured by `live.console`), `BuildPathWithDoors` (only as called by the command).
@@ -88,6 +106,9 @@ Calls:
 - `fnv_pathing action=compare actor=<npc> position=<unreachable point> seconds=10`.
 
 Pass:
+- Make the first call on an NPC that is already walking a package path (review I4): `expected` must be the new
+  goal's path, not the old one (its last point near the goal).
+- A goal refused by the engine (`accepted: false`) ends at once with one sample.
 - First call: `arrived: true`, `expectedSource: "engine solution"`, `maxDeviation` under 128, `repaths` 0 or 1,
   `route` filled (door route from the player), `walked` up to 50 points.
 - Second call: `expectedSource: "expected"`, deviation small; the difference between the two runs is what the path

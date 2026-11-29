@@ -69,7 +69,7 @@ MUTATING_ACTIONS = {
     # recompute hooks the detection formula and calls CalculateDetectionLevel for the call (Y3); without it a read
     'fnv_detection': {'recompute'},
     # pathing act block (task 2): goto calls SetPathfindingGoal; record/queue/compare hook; route runs a console command
-    'fnv_pathing': {'goto', 'record', 'route', 'compare', 'queue'},
+    'fnv_pathing': {'goto', 'record', 'record_start', 'record_read', 'record_stop', 'route', 'compare', 'queue'},
     # calendar_set: set_hour, advance_hours or timescale given (calendar alone reads it)
     # the compile sets the console and verbose-print flags in game memory for the frame (restored) and keeps a Script
     'fnv_compile_ingame': '*',
@@ -1603,7 +1603,8 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                                                                                 actor, filters), action=action)
 
     @server.tool(annotations=act)
-    async def fnv_pathing(action: Literal['actor', 'goto', 'record', 'route', 'compare', 'queue'] = 'actor',
+    async def fnv_pathing(action: Literal['actor', 'goto', 'record', 'record_start', 'record_read', 'record_stop',
+                                          'route', 'compare', 'queue'] = 'actor',
                           actor: Ref | None = None, to: Ref | None = None, position: XyzFull | None = None,
                           radius: Annotated[float, Field(ge=0, le=100000)] | None = None,
                           seconds: Annotated[float, Field(gt=0, le=60)] | None = None,
@@ -1612,7 +1613,7 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                           limit: Annotated[int, Field(ge=1, le=500)] = 50, offset: Annotated[int, Field(ge=0)] = 0,
                           allow_unproven: bool = False) -> result_type:
         """actor: an actor's path (mover, request, points, why it fails). goto: NPC walks to `to`/position.
-        record: path goals and builds. route: doors from the player to `to`. compare: goto vs walked path. queue:
+        record (or record_start/read/stop): path goals and builds. route: doors from the player to `to`. compare: goto vs walked path. queue:
         build times."""
         def run():
             if action == 'actor':
@@ -1622,6 +1623,9 @@ def register(server, project, annotations, result_type, maintain=False, offline=
             # ---- pathing act block (task 2, fnv_pathact.py); task 1 read actions go in their own block
             return {'goto': lambda: path_act.goto(actor, to, position, radius),
                     'record': lambda: path_act.record(seconds, actor, limit, offset, allow_unproven),
+                    'record_start': lambda: path_act.record_start(actor, allow_unproven),
+                    'record_read': lambda: path_act.record_read(limit, offset),
+                    'record_stop': lambda: path_act.record_stop(limit, offset),
                     'route': lambda: path_act.route(to),
                     'compare': lambda: path_act.compare(actor, to, position, radius, seconds, expected, tolerance,
                                                         limit, allow_unproven),

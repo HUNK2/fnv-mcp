@@ -52,9 +52,14 @@ class Journal:
 
 class FakeAI:
     def __init__(self, records=None, pos=(0.0, 0.0, 0.0), cell_flags=0, eax='0x00000001', walk=None,
-                 points=None, console_out=None):
+                 points=None, console_out=None, pathings=None, seqs=None):
         self.calls, self.hooked, self.unhooked = [], [], []
         self.records = records or {}
+        self.seqs = seqs or {}
+        self.installed = {}
+        self.strings = {}
+        self.pathings = list(pathings or [])
+        self.flowing = False          # records reach the ring only after the window starts (tools().sleep)
         self.pos = list(pos)
         self.walk = walk or []
         self.points = points
@@ -78,7 +83,9 @@ class FakeAI:
             def reads(self, spans):
                 out = []
                 for a, n in spans:
-                    if a == CELL + 0x24:
+                    if a in ai.strings:
+                        out.append((ai.strings[a] + bytes(n))[:n])
+                    elif a == CELL + 0x24:
                         out.append(bytes([flags]))
                     elif a == ACTOR + 0x30:
                         if ai.walk:
@@ -95,7 +102,9 @@ class FakeAI:
 
             def console(self, line, ref=0):
                 ai.calls.append(('console', line, ref))
-                return {'line': line, 'accepted': True, 'output': list(console_out or []), 'outputCaptured': True}
+                ai.flowing = True
+                ai.records.setdefault(pa.ROUTE_PRINT_LABEL, []).extend(ai.print_records(console_out or []))
+                return {'line': line, 'accepted': True, 'output': [], 'outputCaptured': True}
 
         class Link:
             def one(self, *op):
@@ -106,8 +115,11 @@ class FakeAI:
 
         class Deep:
             def records(self, h, since=0, limit=4096):
-                rs = ai.records.get(h['label'], [])
-                return len(rs), list(rs), 0
+                rs = [r for r in ai.records.get(h['label'], []) if r[0] > since and ai.flowing]
+                return ai._seq(h), rs, 0
+
+            def hooks(self):
+                return list(ai.installed.values())
 
         self.live = Live()
         self.link = Link()
@@ -116,21 +128,63 @@ class FakeAI:
     def _actor(self, spec):
         return {'ptr': ACTOR, 'formId': '0000AAAA', 'class': 'Character'}
 
+    def print_records(self, prints):
+        """(fmt, args[, caller]) -> PrintToConsole hook records: strings get fake addresses, floats two words,
+        the 4th argument's string is the snapshot (r[24..])."""
+        out, seq = [], len(self.records.get(pa.ROUTE_PRINT_LABEL, []))
+        for item in prints:
+            fmt, args = item[0], item[1]
+            caller = item[2] if len(item) > 2 else 0x005C2800
+            addr = 0x60000 + 0x400 * len(self.strings)
+            self.strings[addr] = fmt.encode() + b'\0'
+            words, snap = [], b''
+            for a in args:
+                if isinstance(a, float):
+                    words.extend(struct.unpack('<II', struct.pack('<d', a)))
+                elif isinstance(a, str):
+                    if len(words) == 2:
+                        snap = a.encode()[:23]
+                        words.append(0x00DEAD00)        # a freed stack buffer: only the snapshot is right
+                    else:
+                        sa = 0x60000 + 0x400 * len(self.strings)
+                        self.strings[sa] = a.encode() + b'\0'
+                        words.append(sa)
+                else:
+                    words.append(a)
+            seq += 1
+            r = list(record(seq, seq * 10, args=[addr] + words, ret=0,
+                            snap=struct.unpack('<6I', (snap + bytes(24))[:24])))
+            r[5] = caller
+            r[1] = 3                        # skipped by the hook
+            out.append(tuple(r))
+        return out
+
     def _hook(self, address, label, nargs, deref=(0, 0), snap=(0, 0), filt=(0, 0)):
+        if label in self.installed:
+            raise RuntimeError('BUSY')
         self.hooked.append((address, label, nargs, snap, filt))
-        return {'id': len(self.hooked), 'label': label, 'qpcFrequency': FREQ, 'seqAddress': '0x0'}
+        h = {'id': len(self.hooked), 'label': label, 'qpcFrequency': FREQ, 'seqAddress': '0x0'}
+        self.installed[label] = h
+        return h
 
     def _seq(self, h):
-        return 0
+        if h['label'] in self.seqs:
+            return self.seqs[h['label']]
+        if not self.flowing:
+            return 0
+        return max([r[0] for r in self.records.get(h['label'], [])] or [0])
 
     def _unhook(self, h):
         self.unhooked.append(h['label'])
+        self.installed.pop(h['label'], None)
         return True
 
     def _names(self, ptrs):
         return lambda p: {'formId': '%08X' % p} if p else None
 
     def pathing(self, actor):
+        if self.pathings:
+            return self.pathings.pop(0) if len(self.pathings) > 1 else self.pathings[0]
         out = {'mover': {'state': 'moving'}, 'request': {'destination': {'position': {'x': 1.0}}}}
         if self.points is not None:
             out['solution'] = {'points': self.points}
@@ -144,6 +198,7 @@ def tools(ai, clock_step=0.25):
         return t[0]
 
     def sleep(s):
+        ai.flowing = True
         t[0] += s
     return pa.PathActTools(ai, sleep=sleep, clock=clock)
 
@@ -257,6 +312,49 @@ class RecordTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             tools(FakeAI()).record(seconds=61)
 
+    def test_start_read_stop_does_not_block(self):
+        # review I2: the hooks stay between calls; read advances; stop removes them and returns the unread rest
+        ai = FakeAI(records=self.recs())
+        t = tools(ai)
+        out = t.record_start(actor='npc')
+        self.assertEqual(out['hooks'], ['build', 'goal', 'goal_angle'])
+        self.assertEqual(ai.unhooked, [])
+        with self.assertRaises(Exception) as e:
+            t.record_start()
+        self.assertEqual(e.exception.code, 'BUSY')
+        with self.assertRaises(Exception) as e:
+            t.record(seconds=1)
+        self.assertEqual(e.exception.code, 'BUSY')
+        ai.flowing = True                               # the game builds paths while the agent does other calls
+        first = t.record_read()
+        self.assertEqual(first['total'], 3)
+        self.assertEqual(first['actor'], '0000AAAA')
+        self.assertEqual(t.record_read()['total'], 0)   # nothing new since the last read
+        ai.records['fnvmcp_path_build'].append(record(3, 4000, args=(ACTOR, 2), ret=1, ms=1.0))
+        q = t.queue()                                   # no seconds: the running recording, from its start
+        self.assertEqual(q['builds'], 3)
+        stopped = t.record_stop()
+        self.assertEqual(stopped['total'], 1)           # the build after the last read
+        self.assertEqual(stopped['stopped'], 3)
+        self.assertEqual(sorted(ai.unhooked), ['fnvmcp_path_build', 'fnvmcp_path_goal', 'fnvmcp_path_goal_angle'])
+        with self.assertRaises(Exception) as e:
+            t.record_read()
+        self.assertEqual(e.exception.code, 'NOT_RECORDING')
+
+    def test_ring_overflow_is_counted(self):
+        # review I3: 5000 records since the start, the ring keeps the last 4096 and this fake returns 3
+        recs = {'fnvmcp_path_build': [record(4998, 10, args=(ACTOR, 0), ms=1.0),
+                                      record(4999, 20, args=(ACTOR, 0), ms=1.0),
+                                      record(5000, 30, args=(ACTOR, 0), ms=1.0)]}
+        ai = FakeAI(records=recs)
+        out = tools(ai).record(seconds=1)
+        self.assertEqual(out['lost'], 4997)
+        self.assertIn('lower bounds', out['reason'])
+        q = tools(FakeAI(records=recs)).queue(seconds=1)
+        self.assertEqual(q['lost'], 4997)
+        self.assertIn('lower bounds', q['reason'])
+        self.assertEqual(tools(FakeAI(records=self.recs())).record(seconds=1)['lost'], 0)   # 0 is known, not null
+
     def test_queue_histogram(self):
         out = tools(FakeAI(records=self.recs())).queue(seconds=2)
         self.assertEqual(out['builds'], 2)
@@ -268,13 +366,25 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(out['buildsPerSecond'], 1.0)
 
 
-ROUTE_OK = ['Interior cell GSSaloon (0001A2B3)', 'Travel 812.500000 units', 'Activate Door  (0002C3D4) (-Locked)',
-            'Worldspace WastelandNV (000DA726)', 'Travel 1200.000000 units', '--Total distance: 2013 units.',
+ROUTE_OK = ['Interior cell GSSaloon (0001a2b3)', 'Travel 812.500000 units', 'Activate Door  (0002c3d4) (-Locked)',
+            'Worldspace WastelandNV (000da726)', 'Travel 1200.000000 units', '--Total distance: 2013 units.',
             '--Estimated Travel Time: 0.12 game hours.']
-ROUTE_BROKEN = ['Interior cell GSSaloon (0001A2B3)',
-                'Could not find navmesh path from the Start to Door  (0x0002C3D4)',
+ROUTE_BROKEN = ['Interior cell GSSaloon (0001a2b3)',
+                'Could not find navmesh path from the Start to Door  (0x0002c3d4)',
                 'Make sure that the navmeshes on the way are finalized and connected', 'Travel 812.5 units',
-                'Activate Door  (0002C3D4) ()']
+                'Activate Door  (0002c3d4) ()']
+# what the command passes to PrintToConsole (decomp Cmd_CalcLowPathToPoint_Execute)
+PRINTS_OK = [('Interior cell %s (%08x)', ['GSSaloon', 0x0001A2B3]), ('Travel %f units', [812.5]),
+             ('Activate Door %s (%08x) (%s)', ['', 0x0002C3D4, '-Locked']),
+             ('Worldspace %s (%08x)', ['WastelandNV', 0x000DA726]), ('Travel %f units', [1200.0]),
+             ('--Total distance: %.0f units.', [2013.0]), ('--Estimated Travel Time: %.2f game hours.', [0.12]),
+             ('Some other print %s', ['from elsewhere'], 0x00401234)]
+# the last segment breaks: the engine's own format has %s and %08x with no arguments (review I1)
+PRINTS_TO_GOAL = [('Interior cell %s (%08x)', ['GSSaloon', 0x0001A2B3]), ('Travel %f units', [812.5]),
+                  ('Activate Door %s (%08x) (%s)', ['', 0x0002C3D4, '']),
+                  ('Worldspace %s (%08x)', ['WastelandNV', 0x000DA726]),
+                  ('Could not find navmesh path from Door %s (0x%08x) to Goal', []),
+                  ('Make sure that the navmeshes on the way are finalized and connected', [])]
 
 
 class RouteTests(unittest.TestCase):
@@ -295,28 +405,60 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(pa.parse_route(['No Path found.'])['found'], False)
         self.assertIsNone(pa.parse_route([])['found'])
         # the engine's own "to Goal" line has a %s with no argument: it still parses as a break
-        p = pa.parse_route(['Worldspace  (000DA726)', 'Could not find navmesh path from Door \x01 (0x) to Goal'])
+        p = pa.parse_route(['Worldspace  (000da726)', 'Could not find navmesh path from Door \x01 (0x) to Goal'])
         self.assertFalse(p['segments'][0]['found'])
 
-    def test_route_runs_the_command_on_the_goal(self):
-        ai = FakeAI(console_out=ROUTE_OK)
+    def test_route_runs_the_command_with_the_print_skipped(self):
+        ai = FakeAI(console_out=PRINTS_OK)
         out = tools(ai).route('door')
+        ops = [c[0] for c in ai.calls if isinstance(c, tuple)]
+        # the skip action is on PrintToConsole before the command runs, and the hook is gone after it
+        self.assertEqual(ai.hooked[0][:2], (pa.PRINT_TO_CONSOLE, pa.ROUTE_PRINT_LABEL))
+        self.assertEqual(ai.hooked[0][3], (pa.SEL_ARG[3], 24))
+        act = next(c for c in ai.calls if c[0] == 'hookact')
+        self.assertEqual([int(w, 16) for w in act[2:6]], [1, 0, 0, 0])
+        self.assertLess(ops.index('hookact'), ops.index('console'))
         self.assertIn(('console', 'CalcLowPathToPoint 0 0 0', DOOR), ai.calls)
+        self.assertEqual(ai.unhooked, [pa.ROUTE_PRINT_LABEL])
+        # formatted here (printf %08x is lower case); the print from another caller is dropped
+        self.assertEqual(out['output'], ROUTE_OK)
         self.assertIn('reachable', out['verdict'])
         self.assertIn('locked', out['reason'])
         self.assertEqual(ai.journal.entries[0]['kind'], 'pathing_route')
 
+    def test_the_argumentless_to_goal_line_is_formatted_safely(self):
+        ai = FakeAI(console_out=PRINTS_TO_GOAL)
+        out = tools(ai).route('door')
+        self.assertIn('breaks', out['verdict'])
+        self.assertFalse(out['segments'][-1]['found'])
+        self.assertTrue(out['output'][4].startswith('Could not find navmesh path from Door'))
+
+    def test_no_print_hook_no_command(self):
+        ai = FakeAI(console_out=PRINTS_OK)
+
+        def hook(*a, **k):
+            raise RuntimeError('ALREADY_HOOKED')
+        ai._hook = hook
+        with self.assertRaises(Exception) as e:
+            tools(ai).route('door')
+        self.assertEqual(e.exception.code, 'ROUTE_UNSAFE')
+        self.assertFalse([c for c in ai.calls if c[0] == 'console'])
+
     def test_route_verdicts(self):
-        self.assertIn('breaks', tools(FakeAI(console_out=ROUTE_BROKEN)).route('door')['verdict'])
-        self.assertIn('No door path', tools(FakeAI(console_out=['No Path found.'])).route('door')['verdict'])
+        self.assertIn('No door path', tools(FakeAI(console_out=[('No Path found.', [])])).route('door')['verdict'])
         with self.assertRaises(ValueError):
             tools(FakeAI()).route(None)
 
 
 class CompareTests(unittest.TestCase):
+    @staticmethod
+    def solution(state, points, dest):
+        return {'mover': {'state': state}, 'solution': {'points': points},
+                'request': {'destination': {'position': {'x': dest[0], 'y': dest[1], 'z': 0.0}}}}
+
     def test_follows_the_engine_path_and_arrives(self):
         walk = [(0, 0, 0), (100, 5, 0), (200, 0, 0), (300, 0, 0), (300, 0, 0)]
-        ai = FakeAI(walk=walk, points=[[0, 0, 0], [300, 0, 0]])
+        ai = FakeAI(walk=walk, pathings=[self.solution('moving', [[0, 0, 0], [300, 0, 0]], (300, 0))])
         out = tools(ai).compare('npc', position=[300, 0, 0], radius=50, seconds=5)
         self.assertTrue(out['arrived'])
         self.assertEqual(out['expectedSource'], 'engine solution')
@@ -331,6 +473,28 @@ class CompareTests(unittest.TestCase):
                                 expected=[[0, 0, 0], [300, 0, 0]], tolerance=100)
         self.assertEqual(out['expectedSource'], 'expected')
         self.assertIn('left the expected path', out['verdict'])
+
+    def test_an_old_solution_is_not_the_expected_path(self):
+        # review I4: the first reads still show the package path (another destination, then still building)
+        old = self.solution('moving', [[0, 0, 0], [0, 900, 0]], (0, 900))
+        building = self.solution('building path', [[0, 0, 0], [0, 900, 0]], (300, 0))
+        new = self.solution('moving', [[0, 0, 0], [300, 0, 0]], (300, 0))
+        walk = [(0, 0, 0), (100, 0, 0), (200, 0, 0), (300, 0, 0), (300, 0, 0)]
+        out = tools(FakeAI(walk=walk, pathings=[{}, old, building, new])).compare('npc', position=[300, 0, 0],
+                                                                                   radius=50, seconds=5)
+        self.assertEqual(out['expected'], [[0, 0, 0], [300, 0, 0]])
+        self.assertIn('followed', out['verdict'])
+        walk = [(0, 0, 0), (100, 0, 0), (200, 0, 0), (300, 0, 0), (300, 0, 0)]
+        out = tools(FakeAI(walk=walk, pathings=[{}, old])).compare('npc', position=[300, 0, 0], radius=50,
+                                                                   seconds=5)
+        self.assertIsNone(out['expectedSource'])
+        self.assertIn('No expected path', out['verdict'])
+
+    def test_a_refused_goal_ends_at_once(self):
+        ai = FakeAI(eax='0x00000000', walk=[(0, 0, 0)] * 100)
+        out = tools(ai).compare('npc', position=[1000, 0, 0], seconds=10)
+        self.assertEqual(out['samples'], 1)
+        self.assertIn('did not accept', out['verdict'])
 
     def test_does_not_arrive(self):
         ai = FakeAI(walk=[(0, 0, 0)] * 100)

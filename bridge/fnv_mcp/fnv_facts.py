@@ -148,7 +148,18 @@ PATH_ACT_FACTS = {
                                        'use': 'route (console CalcLowPathToPoint 0 0 0 on the goal ref)',
                                        'evidence': 'command record 0x0118EF48: 3 integer params (ignore locks, allow '
                                                    'disabled doors, ignore min use); prints through PrintToConsole '
-                                                   '0x00703C00 (proven); adds a temp debug line (TES::AddTempNode)'},
+                                                   '0x00703C00 (proven); adds a temp debug line (TES::AddTempNode). '
+                                                   'Its last-segment break line "... from Door %s (0x%08x) to Goal" '
+                                                   'has no arguments: formatted by the game it reads a stack word as '
+                                                   'char* and can fault (review I1), so route never lets the game '
+                                                   'format: see PrintToConsole (route skip hook)'},
+    'PrintToConsole (route skip hook)': {'address': 0x00703C00, 'proof': 'proven', 'live': 'pending',
+                                         'use': 'route: hooked with action skip while the command runs; format '
+                                                'pointer and 7 argument words recorded, 24 bytes of arg 3 snapshot '
+                                                '(the door flags stack buffer); formatted in the bridge',
+                                         'evidence': 'cdecl varargs (caller pops: skip pops 0); callers kept by '
+                                                     'return address inside 0x005C25F0..0x005C341F (the command '
+                                                     'body, its ret at 0x005C341F, disasm)'},
     'BuildPathWithDoors': {'address': 0x006D4F70, 'proof': 'decomp-name-only', 'live': 'pending',
                            'use': 'called by the route command only, never by the tool'},
     'Actor.mover': {'offset': 0x190, 'proof': 'decomp', 'live': 'checked (fnv_pathing actor)'},
