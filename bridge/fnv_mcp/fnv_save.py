@@ -616,10 +616,10 @@ def _by_type(entries):
     return dict(sorted(out.items(), key=lambda kv: -kv[1]))
 
 
-def resolve_path(name, saves_dir):
+def resolve_path(name, saves_dir, cwd=True):
     """A save by path, file name, name without .fos, or test-save name."""
     p = Path(name)
-    if p.is_absolute() or p.exists():
+    if p.is_absolute() or (cwd and p.exists()):
         return p
     for candidate in (name, name + '.fos', 'fnvmcp_test_' + name + '.fos'):
         q = Path(saves_dir) / candidate

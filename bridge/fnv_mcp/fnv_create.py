@@ -974,6 +974,8 @@ class FormTools:
         # written somewhere else (the build folder) and given here as a path; its file name says which loaded
         # plugin it replaces.
         built = Path(str(plugin)) if any(c in str(plugin) for c in '/\\') else None
+        if built is not None:       # a path from the caller: inside the read roots, never a network path
+            built = inside(built, read_roots(self.live.project), 'plugin')
         if built is not None and not built.is_file():
             raise LiveError('PLUGIN_NOT_FOUND', 'No rebuilt plugin at %s' % built)
         name = built.name if built is not None else str(plugin)

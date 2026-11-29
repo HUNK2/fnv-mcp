@@ -69,6 +69,8 @@ MUTATING_ACTIONS = {
     # recompute hooks the detection formula and calls CalculateDetectionLevel for the call (Y3); without it a read
     'fnv_detection': {'recompute'},
     # calendar_set: set_hour, advance_hours or timescale given (calendar alone reads it)
+    # the compile sets the console and verbose-print flags in game memory for the frame (restored) and keeps a Script
+    'fnv_compile_ingame': '*',
     'fnv_time': {'calendar_set', 'pause', 'resume', 'force_resume', 'hold', 'release', 'step', 'fixed', 'speed'},
     'fnv_undo': '*',
     'fnv_ui_do': '*',
@@ -183,7 +185,7 @@ FNV_LIVE_TOOLS = {
     'fnv_conflicts': ('read', 'records several plugins edit: winner, fields each override changes, changes lost'),
     'fnv_asset_check': ('read', 'meshes, textures and sounds a plugin names that no archive or loose folder has'),
     'fnv_profile_set': ('control', 'enable or disable mods and plugins in the MO2 dev profile (game closed, backed up)'),
-    'fnv_compile_ingame': ('read', 'compile script source with the running game: errors, variables, bytecode'),
+    'fnv_compile_ingame': ('act', 'compile script source with the running game: errors, variables, bytecode'),
     'fnv_script_hot_swap': ('act', 'replace a running script with a new compile, keeping its variables (undoable)'),
     # milestone 9: end to end
     'fnv_scripts_compile': ('control', "compile the project spec's scripts in game into geck-mcp-nv's script cache"),
@@ -1260,7 +1262,7 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         counts, and EditorIDs no active plugin defines or of the wrong record type. Each problem has a line."""
         return await invoke('fnv_script_lint', lambda: data.script_lint(source, check_forms=check_forms))
 
-    @server.tool(annotations=read)
+    @server.tool(annotations=act)
     async def fnv_compile_ingame(source: Annotated[str, Field(min_length=1, max_length=200000)],
                                  include_bytecode: bool = True) -> result_type:
         """Compile script source with the running game's own compiler (nothing runs): the compiler's errors, or

@@ -505,7 +505,7 @@ class WaitFor:
             return self.loaded(timeout)
         if frames is not None:
             snap = self.control.snapshot()
-            frame0 = self.base_frame(timeout)
+            frame0 = self.base_frame(timeout, snap['held'])
             text, limit = 'frame >= %d' % (frame0 + frames), frames + 2
             extra = {'framesRequested': frames}
         elif seconds is not None:
@@ -520,7 +520,7 @@ class WaitFor:
                 raise ConvError('BAD_TIMESCALE', 'The time multiplier is %g, so game seconds do not pass. Next: call '
                                 'fnv_time speed with x=1.' % multiplier, {'multiplier': multiplier})
             estimate = max(1, int(round(seconds * fps / multiplier)))
-            frame0 = self.base_frame(timeout)
+            frame0 = self.base_frame(timeout, snap['held'])
             text, limit = 'frame >= %d' % (frame0 + estimate), estimate + 2
             extra = {'secondsRequested': seconds, 'clock': clock, 'estimatedFrames': estimate,
                      'rateFps': round(fps, 3), 'rateSource': source}
@@ -542,9 +542,12 @@ class WaitFor:
                        met=True, frames=res['frames'], frame=res['frame'], predicate=text,
                        predicateOps=res['predicateOps'], heldBefore=snap['held'], **extra)
 
-    def base_frame(self, timeout):
+    def base_frame(self, timeout, held=False):
         """Close the gate and read the frame in one request. While the gate is closed nothing runs, so the base is
-        exact; read while the game runs, it can be a few frames stale and the wait would end early."""
+        exact; read while the game runs, it can be a few frames stale and the wait would end early. A gate already
+        held is left alone: a second hold would replace the caller's own idle timeout with this wait's."""
+        if held:
+            return _frame(self.control.batch(frame_ops())[1])
         results = self.control.batch([('hold', 'on', w(int(max(timeout, 1.0) * 1000)))] + frame_ops())
         if results[0].get('held') is not True:
             raise _refused('Closing the frame gate', results[0])
@@ -643,7 +646,7 @@ class WaitFor:
         the frame counter advanced by 2 and the player has a parent cell. The 3D check is not made yet."""
         snap = self.control.snapshot()
         self.check_readable(compile_predicate(LOADED_TEXT))
-        base = self.base_frame(timeout)
+        base = self.base_frame(timeout, snap['held'])
         deadline = self.control.clock() + timeout
         fps = snap.get('fixedFps') or snap.get('realFps') or ASSUMED_FPS
         rounds = 0
