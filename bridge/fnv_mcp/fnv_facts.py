@@ -120,6 +120,57 @@ FACTS.update({
                                     'by index (bit 31 = reference), so saved values follow the index, not the name',
                                     address=0x005A9950),
 })
+# Live check 2026-11-30 (docs/history/livecheck-nt-saves-cells.md; report live-4-report.md): Goodsprings, Doc
+# Mitchell's house, Vault 3 and a test plugin. A fact the check could not reach stays 'pending' with the reason.
+_SAVES_CELLS_LIVE = {
+    'TES::RunScripts': '2026-11-30 passed: why named the right gate for a running quest, a stopped quest, frozen '
+                       'scripts, a ref in an unattached cell and a disabled ref',
+    'Script::GetProcessScripts.flag': '2026-11-30 passed: fnv_script_debug freeze set the byte 1 -> 0; why named it',
+    'TESQuest.flags.enabled': '2026-11-30 passed: a stopped quest failed the quest-running gate, a running one passed; '
+                              'bit 0x10 changes at run time (SetStartsEnabled 0x0060CD00), so the plugin diff masks it',
+    'Script.header.dataSize': '2026-11-30 passed: the compiled-code gate passed on HelloQuest and the test quest, which ran',
+    'Script.header.isQuest': '2026-11-30 passed: read set on the quest scripts checked (HelloQuest, test quest)',
+    'Script.delayLeft': '2026-11-30 passed: the delay gate read a small float on running quests and passed',
+    'TESObjectCELL.loadedData.scriptedRefs': '2026-11-30 passed: scripted refs of the loaded cell were found in '
+                                             'the list; an unloaded cell had no loaded data',
+    'TESObjectCELL.RunScripts.3dOrDisabled': '2026-11-30 passed: a disabled ref still ran Script::Run about once a '
+                                             'frame (fnv_script_profile), as the gate says',
+    'TESObjectREFR.parentCell': '2026-11-30 passed: why gave the same cell as fnv_ref for the refs checked',
+    'TESObjectCELL.IsAttached': '2026-11-30 passed: state 6 on the current cell and attached grid cells; a ref left '
+                                'in an unloaded interior failed this gate first',
+    'TESObjectREFR::RunScript': 'pending (2026-11-30: the actor branch was not reached; a dead actor in an unloaded '
+                                'cell failed the attached-cell gate first)',
+    'TESSaveLoadGame::GetSavingAllowed': '2026-11-30 passed: dialogue (1009), VATS (1056), a message box (1001) and '
+                                         'dying refused with the right condition; the pause menu and combat let the '
+                                         'save through, as in the decomp',
+    'Actor.lifeState': '2026-11-30 passed: 0 in play; 1 while the player was dying, and the save was refused',
+    'PlayerCharacter.underAIControl': 'pending (2026-11-30: read 0 only; tc does not exist in FNV, so no AI-control '
+                                      'state was made)',
+    'StartMenu.flags': '2026-11-30 passed: flag 1 set only while the pause menu (1013) was open; the save went through',
+    'InterfaceManager.enterStack': '2026-11-30 passed: top menu 1009, 1056, 1001 and 1013 read from the stack while '
+                                   'each menu was open, 0 in game mode',
+    'TESObjectCELL::HandleExpiredReferences': '2026-11-30 passed: a trace returned true for 00103DF9 on the next '
+                                              'attach after force; actors, doors and respawning containers reset, '
+                                              'items moved by hand are not put back',
+    'TESObjectCELL.extraList': '2026-11-30 passed: detach time and encounter zone read for Doc Mitchell\'s house and '
+                               'Vault 3',
+    'ExtraDetachTime.hours': '2026-11-30 passed: 133 after leaving the house, 4294967295 after force, back to 133 '
+                             'after undo',
+    'iHoursToRespawnCell': '2026-11-30 passed: 72 read; the reset verdicts used it (97 hours past -> resets)',
+    'TESObjectCELL.worldspace': 'pending (2026-11-30: the worldspace pointer read right, but no zone was found on '
+                                'WastelandNV, so +0xD0 was only read as null)',
+    'BGSEncounterZone': '2026-11-30 passed: Vault3Zone reported never resets and why named the zone rule',
+    'Cmd_ResetInterior_Execute': '2026-11-30 passed: force wrote 0xFFFFFFFF (the value ResetInterior '
+                                 'writes); HandleExpiredReferences reset the cell on the next attach',
+    'ExteriorCellLoaderTask': 'pending (2026-11-30: no task was seen in the pool during exterior travel; the '
+                              'task state +0x0C was never read)',
+    'BGSSaveLoadGame.formChanges': '2026-11-30 passed: a moved ref showed change flag 0x2 live and the same flag in '
+                                   'the save written after',
+    'ScriptLocals::LoadGame': '2026-11-30 passed: with inserted declared before a, the saved a (7.5) loaded into '
+                              'inserted and the saved b (2.25) into a, as check predicted',
+}
+for _name, _text in _SAVES_CELLS_LIVE.items():
+    FACTS[_name]['live'] = _text
 
 # The functions the tools' own watch hooks sit on (fnv_deep.WATCHES: script profile, script trace, damage log), by
 # address, so they work from a plain engine map without the fnvsym proof table (decision D2). Each was proven in the

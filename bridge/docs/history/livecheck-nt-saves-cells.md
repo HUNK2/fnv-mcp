@@ -97,7 +97,9 @@ This needs `engine_control full`.
    - `detachTimeAfter` is 4294967295 (0xFFFFFFFF).
    - `fnv_journal` shows a `cell_reset` entry, state done, with an undo of op `cell_detach`.
 2. Move an item in that cell, leave it, call force, and enter the cell again (`coc`).
-   Pass: the item is back in place.
+   Pass: the cell resets (a trace on TESObjectCELL::HandleExpiredReferences 0x0054DF30 returns true on the attach).
+   An item moved by hand is **not** put back: the reset respawns actors, doors and the containers that respawn,
+   not a moved clutter item (2026-11-30: a hammer moved in Doc Mitchell's house stayed where it was).
 3. Call force again, then run `fnv_undo` on the new journal entry **before** leaving the cell. Then call reset
    (read).
    Pass: `detachTime` is the old value again.
@@ -129,12 +131,19 @@ Settles: `Cmd_ResetInterior_Execute` (that the detach time becomes -1).
 Settles: `ExteriorCellLoaderTask` (the layout of the load data, and the task state field at +0x0C). If `pending`
 never changes, record it: the state field is the weakest fact here.
 
+2026-11-30: no ExteriorCellLoaderTask row was seen after coc and long SetPos moves (count 0 each time; a scan takes
+about 2.6 s, so short-lived tasks may be gone before it runs). The fact stays pending. Do not repeat long
+`player.SetPos` jumps with hostile actors near: the game crashed once in
+HighProcessWorker::ProcessDetectionStateLists 0x008F6434 after them.
+
 ## 7. `fnv_form pending`
 
 1. Call `fnv_form action=pending form=<a MISC base form that nothing has changed>`.
    Pass: `writtenAtNextSave` is false.
-2. Run `fnv_form_edit` on that form's value (or `fnv_console line="SetValue 5" ...` on its base), then pending.
-   Pass: `changed` includes `value`, and `writtenAtNextSave` is true.
+2. Change the form so that the engine flags it. A base edit through NVSE (`SetValue`) sets no change flag
+   (2026-11-30: pending stayed false), so use a ref instead: `fnv_console line="SetPos X <x+50>" ref=<a clutter
+   ref>`, then call pending on the ref.
+   Pass: `changed` includes `moved` (flag 0x2), and `writtenAtNextSave` is true.
 3. Run `fnv_test_save action=save name=lc_pending`, then call
    `fnv_save_inspect save=<path of fnvmcp_test_lc_pending.fos> forms=[<that form id>]`.
    Pass: the form is in the changed-form table, with the same flag names.
@@ -177,7 +186,9 @@ The saves used here must be `fnvmcp_test_*` files made in steps above or below. 
    - `baseline` starts with `used (at save`.
    - `perPlugin` lists the test plugin.
 3. Quit the game. Rebuild the plugin with a new variable `inserted` declared before `a`, and install it. Run check
-   again on the same save (no game needed).
+   again on the same save (no game needed). The new script must be compiled: `fnv_spec build` reuses only the
+   compiled-script cache, so load the new build once, run `fnv_scripts_compile`, quit, build and install again. An
+   uncompiled build has no variables, and check then reports every saved value as `dropped`.
    Pass: there is a `shifted` problem with `savedAs: a`, `loadsInto: inserted` and `nowAtIndex: 2`.
 4. Launch the game and load `lc_check` (`fnv_test_save action=load name=lc_check`). Read the quest variables
    (`fnv_script_instances of=<quest>`).
