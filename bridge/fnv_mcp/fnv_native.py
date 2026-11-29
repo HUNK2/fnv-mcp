@@ -43,6 +43,15 @@ def c_name(name):
     return ('_' + text) if text[:1].isdigit() else text
 
 
+def _mod_key(name):
+    """The module key of a DLL file name or stem: the part before the last '-' (the build stamp), without a
+    trailing .dll (the companion lists file names, a stem has none)."""
+    text = str(name).rsplit('-', 1)[0]
+    if text.lower().endswith('.dll'):
+        text = text[:-4]
+    return c_name(text)
+
+
 def c_type(text, enums=()):
     """A C spelling for a type the symbol database prints, or None when it cannot be passed by value in C."""
     t = (text or '').strip()
@@ -288,7 +297,7 @@ class NativeTools:
         after a restart)."""
         listed = {}
         for m in self.live.link.one('mod', 'list').get('modules', []) or []:
-            listed[c_name(str(m['name']).rsplit('-', 1)[0])] = m
+            listed[_mod_key(m['name'])] = m
         for key, rec in list(self.loaded.items()):
             m = listed.get(key)
             same = m is not None and str(m.get('id')) == str(rec.get('id'))
@@ -308,7 +317,7 @@ class NativeTools:
     def load(self, name):
         self.live.ready()
         dll = Path(name) if str(name).lower().endswith('.dll') else self._newest(name)
-        key = c_name(dll.stem.rsplit('-', 1)[0]) if '-' in dll.stem else c_name(dll.stem)
+        key = _mod_key(dll.stem)
         listed = self._sync()
         if key in self.loaded:
             raise ConvError('ALREADY_LOADED', '%s is loaded (module %d). Next: reload or unload.'
@@ -385,7 +394,7 @@ class NativeTools:
     def _listed(self, key):
         """The companion's record of a loaded module by name (it outlives a server restart), or None."""
         for m in self.live.link.one('mod', 'list').get('modules', []):
-            if c_name(str(m['name']).rsplit('-', 1)[0]) == key:
+            if _mod_key(m['name']) == key:
                 return m
         return None
 
@@ -398,10 +407,10 @@ class NativeTools:
             return key, self.loaded[key]['id']
         listed = self.live.link.one('mod', 'list').get('modules', [])
         for m in listed:
-            if c_name(m['name'].rsplit('-', 1)[0]) == key or str(m['id']) == str(name):
+            if _mod_key(m['name']) == key or str(m['id']) == str(name):
                 # By id the key above is the number: name the module by its own name, so unload forgets its
                 # record in self.loaded (bug hunt 2026-11-18: load then said ALREADY_LOADED after an unload by id).
-                return c_name(str(m['name']).rsplit('-', 1)[0]), m['id']
+                return _mod_key(m['name']), m['id']
         raise ConvError('NOT_LOADED', 'No loaded module %s. Next: fnv_native list.' % name)
 
     def reload(self, name, source=None):
@@ -441,7 +450,7 @@ class NativeTools:
         if key not in self.loaded:
             listed = self.live.link.one('mod', 'list').get('modules', [])
             for m in listed:      # loaded by an earlier bridge: find the slot in its export table in memory
-                if c_name(m['name'].rsplit('-', 1)[0]) == key:
+                if _mod_key(m['name']) == key:
                     base = int(str(m['base']), 16)
                     address = self._export_in_memory(base, 'fnvmcp_flow_slot')
                     version = self._export_in_memory(base, 'fnvmcp_flow_version')
@@ -534,7 +543,7 @@ class NativeTools:
         lines, dropped, last = [], 0, None
         cursor = since
         while len(lines) < limit:
-            out = self.live.link.one('mod', 'log', word(cursor), str(min(LOG_PAGE, limit - len(lines))))
+            out = self.live.link.one('mod', 'log', word(cursor), word(min(LOG_PAGE, limit - len(lines))))
             page = out.get('lines') or []
             last = out.get('last', last)
             if not page:
@@ -577,7 +586,7 @@ class NativeTools:
         mods = list(self._sync().values())
         builds = {}
         for p in (self.modules.glob('*.dll') if self.modules.exists() else []):
-            builds.setdefault(c_name(p.stem.rsplit('-', 1)[0]), []).append(p)
+            builds.setdefault(_mod_key(p.stem), []).append(p)
         built = []
         for name, paths in sorted(builds.items()):
             newest = max(paths, key=lambda p: p.stat().st_mtime)
