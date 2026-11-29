@@ -100,6 +100,9 @@ MUTATING_CASES = {
     ('fnv_perk_entries', 'evaluate'): {'action': 'evaluate', 'entry_point': 9, 'value': 100},
     # hooks the detection formula and calls CalculateDetectionLevel for the call (round 4 Y3)
     ('fnv_detection', 'recompute'): {'observer': 'player', 'recompute': True},
+    # tool build task 6: observe-only hooks until mode=stop
+    ('fnv_effects', 'log'): {'action': 'log', 'mode': 'start'},
+    ('fnv_combat', 'plan'): {'action': 'plan', 'mode': 'start'},
 }
 READ_CASES = {
     'fnv_probe': {'action': 'status'},
@@ -123,6 +126,8 @@ READ_CASES = {
     'fnv_perk_entries': {'action': 'read'},
     'fnv_engine_get': {'function': 'Actor::GetLevel', 'this': 'player'},   # pure getters only (round 4 H1)
     'fnv_detection': {'observer': 'player'},                               # stored records only (Y3)
+    'fnv_effects': {'ref': 'player'},
+    'fnv_combat': {'action': 'threat'},
 }
 
 # Release plan Task 1.2 (audit B2): calls that put agent-chosen code or files into the game or its mod profile need
