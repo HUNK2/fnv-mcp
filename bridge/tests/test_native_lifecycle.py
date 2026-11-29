@@ -55,7 +55,7 @@ class FakeCompanion:
         if op[:2] == ('mod', 'list'):
             return {'ok': True, 'modules': [dict(m) for m in self.modules]}
         if op[:2] == ('mod', 'log'):
-            return self._log(op[2], int(op[3]) if len(op) > 3 else 200)
+            return self._log(op[2], int(op[3], 16) if len(op) > 3 else 200)
         if op[:2] == ('mod', 'load'):
             path = bytes.fromhex(op[2]).decode()
             mid = self.next_id
