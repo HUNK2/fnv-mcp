@@ -468,90 +468,90 @@ GAMEPLAY_FACTS = {
 FACTS.update(GAMEPLAY_FACTS)
 # ---- task 5 (nt-render): fnv_render sky / imagespace_state / lighting, fnv_visibility fade / draw, fnv_menu
 # bindings (fnv_render_state.py). proof: the fnvsym status of a function (fnvsym proofs/verified.csv), or 'layout'
-# for a decomp header layout or a data address read from the disassembly. live: pending until
-# bridge/docs/history/livecheck-nt-render.md is run.
+# for a decomp header layout or a data address read from the disassembly. live: settled by
+# bridge/docs/history/livecheck-nt-render.md (run 2026-11-30).
 RENDER_STATE_FACTS = {
-    'Sky.pInstance': {'address': 0x011CCB78, 'proof': 'layout', 'live': 'pending',
+    'Sky.pInstance': {'address': 0x011CCB78, 'proof': 'layout', 'live': '2026-11-30 passed: read live outdoors (mode full) and in interiors (mode interior)',
                       'evidence': 'Sky::GetInstance 0x0046DD00 (decomp name, not in fnvsym) cmp [0x011CCB78],0; '
                                   'allocates 0x138 = sizeof(Sky); read, never called'},
-    'Sky.weather': {'offset': 0x0C, 'proof': 'layout', 'live': 'pending',
+    'Sky.weather': {'offset': 0x0C, 'proof': 'layout', 'live': '2026-11-30 passed: sw blended previous -> current; fw sets previous null, no override; "sw <id> 1" sets the override +0x1C, ReleaseWeatherOverride clears it',
                     'evidence': 'sky_SkyMatch.h: +0x0C climate, +0x10 region weather, +0x14 previous, +0x18 queued, '
                                 '+0x1C override (Sky::ForceWeather 0x0063D0E0, proven, writes them)'},
-    'Sky.blend': {'offset': 0xF4, 'proof': 'layout', 'live': 'pending',
+    'Sky.blend': {'offset': 0xF4, 'proof': 'layout', 'live': '2026-11-30 passed, layout corrected: +0xEC is the game hour (matched GameHour 12.90), +0xF0 the hour of the last weather change, blend = (hour - change) / transition (FUN_0063D1D0, 0 -> 50% over 21 s after sw); +0xE8 a blended fog power; real fog start/end are the ShadowSceneNode fog property',
                   'evidence': 'sky_SkyMatch.h m_fWeatherBlend; +0xCC/+0xD0 current/target blend, +0xE4/+0xE8/+0xEC '
                               'fog near/power/far, +0x100 weather fade, +0x11C..+0x128 weather IMOD instances'},
-    'Sky.mode': {'offset': 0xF8, 'proof': 'proven', 'live': 'pending',
+    'Sky.mode': {'offset': 0xF8, 'proof': 'proven', 'live': '2026-11-30 passed: full outdoors, interior in Doc Mitchell\'s house',
                  'evidence': 'Sky::GetMode 0x00476C90 (proven) returns this+0xF8'},
-    'TESClimate.weatherList': {'offset': 0x30, 'proof': 'layout', 'live': 'pending',
+    'TESClimate.weatherList': {'offset': 0x30, 'proof': 'layout', 'live': '2026-11-30 passed: NVDefaultClimate listed Clear 100, ClearNight 100 with global VNight',
                                'evidence': 'tesclimate_types.h; WeatherEntry {weather, chance, global} 12 bytes'},
-    'TESRegion.dataList': {'offset': 0x18, 'proof': 'layout', 'live': 'pending',
+    'TESRegion.dataList': {'offset': 0x18, 'proof': 'layout', 'live': '2026-11-30 passed: cell regions listed (vMapCanSupportPCHere and others; none with weathers)',
                            'evidence': 'tesregion_TESRegion.h: +0x18 data list, +0x24 weather, +0x28 chance; '
                                        'TESRegionDataWeather +0x08 weather list; cell ExtraRegionList (0x04) +0x0C'},
-    'TESObjectCELL.extraHead': {'offset': 0x2C, 'proof': 'layout', 'live': 'pending',
+    'TESObjectCELL.extraHead': {'offset': 0x2C, 'proof': 'layout', 'live': '2026-11-30 passed: the region list was found through it in exterior cells',
                                 'evidence': 'cell extra data list at +0x28 (xNVSE TESObjectCELL), head at +4'},
-    'TES.imageSpaceInstances': {'address': 0x011DEA10, 'offset': 0x6C, 'proof': 'layout', 'live': 'pending',
+    'TES.imageSpaceInstances': {'address': 0x011DEA10, 'offset': 0x6C, 'proof': 'layout', 'live': '2026-11-30 passed: weather IMOD rows and a CatEyeISFX row appeared and left with rimod',
                                 'evidence': 'SaveImageSpaceModifierInstances 0x0084CF30 (decomp) reads [0x011DEA10] '
                                             'and FUN_0043B5D0 returns this+0x6C'},
-    'ImageSpaceModifierInstance.layout': {'offset': 0x0C, 'proof': 'class proven', 'live': 'pending',
+    'ImageSpaceModifierInstance.layout': {'offset': 0x0C, 'proof': 'class proven', 'live': '2026-11-30 passed: CatEyeISFX strength 1.0, age 0 -> 0.14 growing; weather IMOD strengths shifted during a weather change',
                                           'evidence': 'imagespacemodifierinstance.cpp: +0x0C strength, +0x10 target, '
                                                       '+0x14 start, +0x18 flags; Form +0x1C modifier, +0x20 from, '
                                                       '+0x24 blend (IsExpired 0x005297B0 reads +0x1C, +0x14)'},
-    'ImageSpaceModifierInstance.time': {'address': 0x011C96FC, 'proof': 'layout', 'live': 'pending',
+    'ImageSpaceModifierInstance.time': {'address': 0x011C96FC, 'proof': 'layout', 'live': '2026-11-30 passed: ages grew with real time',
                                         'evidence': 'TESImageSpaceModifier::GetTickCount 0x00529990 (fnvsym probable) returns it'},
-    'ImageSpaceManager.instance': {'address': 0x011F91AC, 'proof': 'layout', 'live': 'pending',
+    'ImageSpaceManager.instance': {'address': 0x011F91AC, 'proof': 'layout', 'live': '2026-11-30 passed for the effect array and floats (finite); the +0x04 byte is not "active": IsActive is virtual (vtable +0x18) per effect and the byte was 0 on every effect, so activeEffects is null with a reason',
                                    'evidence': 'BSShaderManager::GetSceneDepthRenderedTexture 0x00B4F530 uses it; '
                                                'effect array m_pBase +0x08, max +0x0C, effect active +0x04 '
                                                '(IsEffectActive 0x00B8B390, decomp name); floats +0x258..+0x2F0'},
-    'ShadowSceneLight.litGeometry': {'offset': 0xE0, 'proof': 'layout', 'live': 'pending',
+    'ShadowSceneLight.litGeometry': {'offset': 0xE0, 'proof': 'layout', 'live': '2026-11-30 passed: 27 lights listed in an interior, lightsRef rows correct once the walk is one read scope (it took 5.6 s and gave stale rows when paced per frame)',
                                      'evidence': 'ShadowSceneLight::AddGeometry 0x00B9F480 (decomp) kGeomList; +0xEC '
                                                  'shadow flag counted by AppendLightStats 0x00B5C7D0 (decomp)'},
-    'ShadowSceneNode.fog': {'offset': 0x134, 'proof': 'layout', 'live': 'pending',
+    'ShadowSceneNode.fog': {'offset': 0x134, 'proof': 'layout', 'live': '2026-11-30 passed: fog start/end/color read live, used by sky and lighting',
                             'evidence': 'shadowscenenode_fog_decls.h; BSFogProperty +0x2C start, +0x30 end, +0x54 '
                                         'color, +0x60 alpha'},
-    'ShadowSceneNode.CalculateLightingAtPoint': {'address': 0x00B5B4D0, 'proof': 'decomp name', 'live': 'pending',
+    'ShadowSceneNode.CalculateLightingAtPoint': {'address': 0x00B5B4D0, 'proof': 'decomp name', 'live': '2026-11-30 passed: total 1.39 near lamps, 0.33 in a dark spot, 1.063 twice at one point; no crash',
                                                  'evidence': 'shadowscenenode.cpp; thiscall (NiPoint3 by value, int&, '
                                                              'float&, float&, NiLight*) -> float; called only with '
                                                              'allow_unproven (guarded)'},
-    'BSFadeNode.layout': {'offset': 0xAC, 'proof': 'layout', 'live': 'pending',
+    'BSFadeNode.layout': {'offset': 0xAC, 'proof': 'layout', 'live': '2026-11-30 passed: near/far/current read on a placed tin can; +0xC8 is the frame the culler last visited (stale out of view)',
                           'evidence': 'interface_rebase_BSFadeNode.h: +0xAC near, +0xB0 far, +0xB4 last, +0xB8 '
                                       'current, +0xC4 LOD mult type, +0xC8 frame, +0xCC ref, +0xD4 rooms, +0xDC portals'},
-    'BSFadeNode.IsVisible': {'address': 0x005AA8C0, 'proof': 'proven', 'live': 'pending',
+    'BSFadeNode.IsVisible': {'address': 0x005AA8C0, 'proof': 'proven', 'live': '2026-11-30 passed: visibleNow agreed with the stored fade on the can and a door',
                              'evidence': 'flags +0x30 & 0x8000 or [0x011AD7B4]==0 or current fade +0xB8 > the float at 0x01012060 '
                                          '(disassembly); the rule fade reports, not called'},
-    'BSFadeNode.globals': {'address': 0x011AD7B4, 'proof': 'proven', 'live': 'pending',
+    'BSFadeNode.globals': {'address': 0x011AD7B4, 'proof': 'proven', 'live': '2026-11-30 passed: multipliers for items, objects and actors all 15.0; 0x011AD7EC fade-in threshold, 0x011AD7F0 minimum alpha, 0x011AD7F4 distance scale read live',
                            'evidence': 'GetFadeEnabled 0x0054F4B0 (proven) byte; 0x011AD7B8 float[11] multipliers '
                                        '(GetFadeOutMultiplier 0x007D1D00), 0x011AD7F4 distance scale (1.0), 0x011AD7F0 '
                                        'minimum alpha (0.3), from Fade::UpdateFade 0x00B4EB10 (decomp)'},
-    'NiCamera.lodAdjust': {'offset': 0x110, 'proof': 'layout', 'live': 'pending',
+    'NiCamera.lodAdjust': {'offset': 0x110, 'proof': 'layout', 'live': '2026-11-30 passed: read live, used by the fade rule',
                            'evidence': 'IsWithinFadeDistance 0x00B4E030 (decomp) reads camera +0x110'},
-    'BSFadeNode.fadeRule': {'address': 0x00B4EB10, 'proof': 'decomp name', 'live': 'pending',
+    'BSFadeNode.fadeRule': {'address': 0x00B4EB10, 'proof': 'decomp name', 'live': '2026-11-30 corrected: UpdateFade has one caller (TESObjectCELL::AttachReference3D, attach only); the per-frame rule is the cull visit 0x00B4E490 (bsfadenode.cpp:951, no 2600 clamp, no early return for types 1/4/5). Walk with a tin can (items 500/1000 x15): visited every frame at fade 1.0 to 11,880 units as predicted; not visited past 13,880 (stale)',
                             'evidence': 'fnv_decomp src/bsshader/bsfadenode.cpp Fade::UpdateFade: multiplier 1.0 '
                                         'unless 0 < type < 11 (632); type 6 zeroes (634); type 10 returns (641); far '
                                         '> 2600 clamps far 2600 / near 1300 (643); types 1/4/5/6 return before the '
                                         'distance test (656); far test (670), minimum alpha (676), multiplier 0 '
                                         '(680), alpha 1.0 (689). IsWithinFadeDistance 0x00B4E030: type 9 false (729). '
                                         'Modelled by fnv_visibility fade predictedFade, not called'},
-    'BSFadeNode.visibleThreshold': {'address': 0x01012060, 'proof': 'layout', 'live': 'pending',
+    'BSFadeNode.visibleThreshold': {'address': 0x01012060, 'proof': 'layout', 'live': '2026-11-30 passed: read live',
                                     'evidence': 'BSFadeNode::IsVisible 0x005AA8C0 (proven) compares the current fade '
                                                 'with this float (fallout_shared/tesscript.cpp:2127)'},
-    'draw.BSCullingProcess::AppendVirtual': {'address': 0x00C4F1D0, 'proof': 'proven', 'live': 'pending',
+    'draw.BSCullingProcess::AppendVirtual': {'address': 0x00C4F1D0, 'proof': 'proven', 'live': '2026-11-30 passed: about 2 calls a frame for the player; filter on argument 0 works; hooks removed by the same call',
                                              'evidence': 'watch hook filtered on stack argument 0 (the geometry)'},
-    'draw.NiDX9Renderer::Do_RenderShapeAlt': {'address': 0x00E745A0, 'proof': 'proven', 'live': 'pending',
+    'draw.NiDX9Renderer::Do_RenderShapeAlt': {'address': 0x00E745A0, 'proof': 'proven', 'live': '2026-11-30 not used: about one call a frame, all from FUN_00A74600, 0 for the visible player\'s shapes; not the per-shape draw, so no longer a stage',
                                               'evidence': 'watch hook filtered on stack argument 0 (the shape)'},
-    'draw.ShaderPassList::Add': {'address': 0x00BA9EE0, 'proof': 'decomp name', 'live': 'pending',
+    'draw.ShaderPassList::Add': {'address': 0x00BA9EE0, 'proof': 'decomp name', 'live': '2026-11-30 passed: per shape (8 passes a frame for the player); queued 301/301 frames, fps 60.2 -> 59.1 while hooked -> 59.4 after; hooks removed',
                                  'evidence': 'bsshaderproperty.cpp (geometry, pass enum, ...); hooked only with '
                                              'allow_unproven'},
-    'draw.defaultNormalMap': {'address': 0x011F9510, 'proof': 'layout', 'live': 'pending',
+    'draw.defaultNormalMap': {'address': 0x011F9510, 'proof': 'layout', 'live': '2026-11-30 partly: fallbackNormalMap false seen; not settled with a mesh missing its normal map',
                               'evidence': 'EnsureNormalMap 0x00B68D30 (decomp): [[prop+0xB0]] == 0 -> SetNormalMap '
                                           'with [0x011F9510]'},
-    'Tile.Value.actions': {'offset': 0x10, 'proof': 'layout', 'live': 'pending',
+    'Tile.Value.actions': {'offset': 0x10, 'proof': 'layout', 'live': '2026-11-30 passed: HK_Item_7 x decoded as 320 - 60 = 260; op codes 2000..2023 match the exe strings, 2024/2025 are lparen/rparen whose constant is the group operator',
                            'evidence': 'tile.cpp AppendFloatAction / RemoveFromReactions use Value+0x10; Tile::Action '
                                        'type +4 (2000..2025), next +8, operand +0xC (FloatAction value, RefValueAction '
                                        'value pointer)'},
-    'Tile.reactionMap': {'address': 0x011F3358, 'proof': 'layout', 'live': 'pending',
+    'Tile.reactionMap': {'address': 0x011F3358, 'proof': 'layout', 'live': '2026-11-30 passed: BSMap size +4 (37), buckets +8, count +0xC (~6,743); bucket = key % size (hash 0x00A0D260); chains ~180 items; hotkey_selector width read by HK_Item x',
                          'evidence': 'RemoveFromReactions 0x00A09200 (decomp): key = referenced Value pointer, value = '
                                      'list {Value, next}; bucket = key modulo size (assumed)'},
-    'Tile.fadeList': {'address': 0x011F3348, 'proof': 'layout', 'live': 'pending',
+    'Tile.fadeList': {'address': 0x011F3348, 'proof': 'layout', 'live': '2026-11-30 passed: HUDMainMenu/Messages/message_bracket alpha 0 -> 255 over 0.35 s after an additem',
                       'evidence': 'tile.cpp 0x00A07ED0 / 0x00A07FC0 (decomp): item {from, to, start ms, duration, '
                                   'trait, tile, type}'},
 }

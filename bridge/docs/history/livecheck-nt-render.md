@@ -1,105 +1,76 @@
 # Live check: nt-render (TOOL-BUILD-PLAN task 5)
 
-Not run yet. Every fact in `fnv_facts.RENDER_STATE_FACTS` is `live: pending` until the step that names it passes;
-then set it to `live: checked <date>` in `fnv_facts.py`.
+Run 2026-11-30 (Goodsprings exterior, Doc Mitchell's house, a placed tin can). Every fact in
+`fnv_facts.RENDER_STATE_FACTS` now carries its live result; the steps below are the corrected ones, each with what
+was seen. Run the calls one at a time; the companion pipe has one client.
 
-Setup: a test save in an exterior (Goodsprings) and one in an interior with a portal graph (the Atrium of the
-ClaudeAtrium mod, or any vault). `fnv_status` ready, `engine_control` full for the act steps. Run the calls one at a
-time; the companion pipe has one client.
+Do not use the console command `rw`: it is RevertWorld, not ReleaseWeatherOverride, and it crashed the game
+(`~ExtraContainerChanges` / `BaseExtraList::RemoveAll`). Avoid teleports of 16,000+ units with `tai` on: one
+crashed in `HighProcessWorker::ProcessDetectionStateLists` (a mine projectile), not in a tool.
 
 ## 1. fnv_render sky (read)
 
-1. Exterior, unpaused: `fnv_render action=sky`.
-   Pass: `verdict` names the current weather (editor id), `mode` is `full`, `climate.weathers` lists the climate's
-   weathers with chances that add to about 100, `regions` lists the Goodsprings region(s) with their weather lists,
-   `fog.near < fog.far`.
-2. Blend: `fnv_console "sw <a rain weather id>"` (SetWeather transitions), then `fnv_render action=sky` at once
-   and again after ~10 s.
-   Pass: `current` is the new weather; the first call says "blending from <old>" with `blend.weatherBlend`
-   between 0 and 1; the second shows the blend at 1 and no "blending".
-3. Override: `fnv_console "fw <another weather id>"`, then `fnv_render action=sky`.
-   Pass: `weather.override` is the forced weather and the verdict says "(forced override)"; the blend is 1.0
-   with no "blending" (`Sky::ForceWeather` 0x0063D0E0 clears previous and sets the blend to 1.0).
-   `fnv_console "rw"` (ReleaseWeatherOverride) afterwards.
-4. Interior: `fnv_render action=sky`. Pass: `mode` is `interior` (or `fake_exterior`), no error.
-
-Settles: Sky.pInstance, Sky.weather, Sky.blend, Sky.mode, TESClimate.weatherList, TESRegion.dataList,
-TESObjectCELL.extraHead.
+1. Exterior, unpaused: `fnv_render action=sky`. Pass: `verdict` names the weather, `mode` full,
+   `climate.weathers` with chances (NVDefaultClimate: Clear 100, ClearNight 100 with global VNight), `regions`
+   listed, `fog.start < fog.end` (the ShadowSceneNode fog property, not the Sky fields).
+   Seen: PASS. `blend.gameHour` matched the GameHour global (12.90).
+2. Blend: `fnv_console "sw <weather id>"`, then `fnv_render action=sky` several times.
+   Pass: `previous` set, "blending from <old>", `blend.weatherBlend` rising. Seen: 0 -> 50% over 21 s.
+   The blend is (gameHour - weatherChangedHour) / transition (FUN_0063D1D0); +0xF0 is the change hour, not a chance.
+3. Override: `fnv_console "sw <id> 1"`. Pass: verdict "(forced override)". `fw <id>` applies at once (previous
+   null, blend 1) but does not set the override. Clear with `ReleaseWeatherOverride`. Seen: PASS.
+4. Interior: `mode` interior. Seen: PASS.
 
 ## 2. fnv_render imagespace_state (read)
 
-1. No effects running: `fnv_render action=imagespace_state`. Pass: `instances` empty or only weather IMODs.
-2. `fnv_render action=imagespace name=<an IMOD editor id, e.g. a hit IMOD>`, then at once
-   `fnv_render action=imagespace_state`.
-   Pass: an instance row whose `modifier.editorId` is that IMOD, `strength` > 0, `age` small and growing on a
-   second call; `activeEffects` is non-empty (bloom/hdr at least in an exterior); `manager` floats are finite.
-   `winner` stays null with `winnerReason` (known gap).
-3. `fnv_render action=imagespace name=<same> remove=true`; the row disappears.
-
-Settles: TES.imageSpaceInstances, ImageSpaceModifierInstance.layout, ImageSpaceModifierInstance.time,
-ImageSpaceManager.instance.
+1. No effects: only weather IMODs. Seen: PASS.
+2. `fnv_render action=imagespace name=CatEyeISFX`, then `imagespace_state`. Pass: a row with strength 1.0 and a
+   small growing `age`. Seen: age 0 -> 0.14. During a weather change the weather IMOD strengths shift.
+   A Jet showed no IMAD row.
+3. `remove=true`: the row disappears. Seen: PASS.
+`activeEffects` is null with `activeEffectsReason`: ImageSpaceEffect::IsActive is virtual (vtable +0x18) and
+overridden per effect; the +0x04 byte was 0 on every effect. `effects` lists the effects that exist.
 
 ## 3. fnv_render lighting (read; act with allow_unproven)
 
-1. Interior with a lamp: `fnv_render action=lighting`. Pass: `lights.rows` non-empty (`lights.total` the count,
-   `lightsWalkCapped` false), each with a `position`, no `litGeometry` (walked only with ref);
-   `shadowCasters` >= 0; `fog` has finite start/end.
-2. `fnv_render action=lighting ref=player`. Pass: at least one light has `lightsRef: true` and they sort first;
-   the call takes well under a second (lit lists are walked in step, one pipe read per step);
-   `lightAtRef` null with the allow_unproven reason.
-3. `fnv_render action=lighting ref=player allow_unproven=true` (journaled engine call).
-   Pass: no crash, `lightAtRef.total` finite and > 0 in a lit room, `countAfterLit` a small integer.
-   Repeat in a dark corner: `total` drops. If this passes, CalculateLightingAtPoint can be marked live-checked
-   (still not fnvsym proven).
-
-Settles: ShadowSceneLight.litGeometry, ShadowSceneNode.fog, ShadowSceneNode.CalculateLightingAtPoint (step 3).
+1. Interior: `fnv_render action=lighting`. Seen: 27 lights, paging by `offset` works.
+2. `ref=player`: lightsRef rows first, 0.12 s.
+3. `ref=player allow_unproven=true`: before the fix it took 5.6 s and gave stale lightsRef rows (reads in an act call
+   are paced one per frame); the walks now share one read scope (0.17 s). `lightAtRef.total` 1.39 near lamps,
+   0.33 in a dark spot, 1.063 twice at one point; no crash.
 
 ## 4. fnv_visibility fade (read)
 
-1. Exterior: pick a reference ~1500 units away whose `lodMultType` is `items` or `actors` (types 2/3,
-   or 0/7/8: the ones Fade::UpdateFade tests by distance; `objects` (1), `trees` (4), `landscape` (5) and `distant_lod` (6, zeroed) return early; 1, 4, 5 give
-   `predictedFade: null` with the reason). `fnv_visibility action=fade ref=<id>`.
-   Pass: `fade.near < fade.far`, `visibleNow` true, `predictedFade` 1.0 and `fade.currentFade` 1.0 (UpdateFade
-   writes 1.0 when it keeps the node). Also call it on an `objects` static: `predictedFade` null, reason cites
-   line 656.
-2. `fnv_move` the player beyond its far fade (or 2600 when far is larger: the clamp) and repeat.
-   Pass: verdict "Faded out", `visibleNow` false, `predictedFade` 0; `engine.visibleThreshold` is a finite float
-   (expected 0.0).
-3. A reference whose root is not a fade node (an actor): verdict says it does not fade by distance.
+The per-frame rule is the cull visit 0x00B4E490 (bsfadenode.cpp:951), not Fade::UpdateFade (attach only). It fades
+in over 0x011AD7EC, out under the minimum alpha 0x011AD7F0, has no 2600 clamp and no early return for types 1/4/5,
+and stamps the frame 0x011F9138 into +0xC8.
 
-Settles: BSFadeNode.layout, BSFadeNode.IsVisible, BSFadeNode.globals, NiCamera.lodAdjust, BSFadeNode.fadeRule,
-BSFadeNode.visibleThreshold.
+1. Place a can (items) in view, `fnv_visibility action=fade`, walk away along its line of sight.
+   Seen: visited every frame at fade 1.0 to 11,880 units, as predicted (items x15, 500/1000).
+2. Farther (13,880 / 15,880): the culler stops visiting; `fade.stale` true, the verdict says "Not visited by the
+   culler for N frames" and gives the rule's 0.0. Seen: PASS.
 
 ## 5. fnv_visibility draw (act: observe-only hooks, removed by the call)
 
-1. Control: a static in front of the camera, unpaused. `fnv_visibility action=draw ref=<id> frames=60`.
-   Pass: `groups` has `drawn` for (nearly) all 60 frames; `stages` culler and submitted each ~1 call per frame,
-   `recordsLost` 0; `fnv_hooks list` afterwards shows no `draw:` hook. A model with only NiTriStrips gives
-   `reached` (not `reached_not_drawn`) and `stagesNotHooked` names submitted as not traced.
-2. Turn the camera away (`fnv_camera`) and repeat. Pass: mostly `not_reached` (frustum-culled before the append),
-   no `drawn`.
-3. Atrium water, no actor in view: `fnv_visibility action=draw ref=<water ref> frames=120`. Then with an actor in
-   view (the case where the water vanishes). Pass: the first is `drawn`; the second shows the frames where it is
-   `reached_not_drawn` or `not_reached`, with `likelyCauses` and `static` (portal graph, rooms, shader). This is the
-   diagnostic the action exists for: record the result in this file.
-4. `allow_unproven=true` on the control static. Pass: a `passes` stage with `passEnums` listed, no crash.
-5. Paused (menu open): Pass: verdict "drew no frames", hooks removed.
-6. Kill test: start a 600-frame draw, quit the bridge mid-call; the next `fnv_visibility action=draw` lists the
-   old hooks in `leftoverHooksRemoved`.
-7. Frame rate: during step 1 the frame rate (fnv_profile) stays within a few percent of the rate without the hooks
-   (the filter runs in the companion).
+NiDX9Renderer::Do_RenderShapeAlt is not the per-shape draw (about one call a frame, from FUN_00A74600), so it is no
+longer a stage. States: `queued` (shader passes added, allow_unproven), `reached_not_queued`, `reached` (without
+allow_unproven), `not_reached`, `unknown`.
 
-Settles: draw.BSCullingProcess::AppendVirtual, draw.NiDX9Renderer::Do_RenderShapeAlt, draw.ShaderPassList::Add
-(step 4), draw.defaultNormalMap (static.fallbackNormalMap on a mesh with no normal map).
+1. Player, `allow_unproven=true frames=300`. Seen: queued 301/301; fps 60.2 before, 59.1 during, 59.4 after;
+   `fnv_hooks list` empty afterwards.
+2. A door in view: queued 63/63. A small item behind the third-person camera: reached_not_queued 30.
+   A clean "camera turned away" -> not_reached run was not done (third-person camera in a corridor).
+3. Atrium water: NOT DONE (the ClaudeAtrium plugin stays off in the Dev profile).
+4. Paused (StartMenu open by Escape): the frame counter keeps running and the world is not culled:
+   "not reached 30", hooks removed. There is no "drew no frames" verdict while a menu is open.
+5. Kill test (leftoverHooksRemoved): not done.
+6. `static.fallbackNormalMap` false was seen; a mesh missing its normal map was not tried.
 
 ## 6. fnv_menu bindings (read)
 
-1. HUD showing: `fnv_menu action=bindings menu=hud path=<a HUDMainMenu tile path, e.g. the
-   compass or the HP meter, from `fnv_menu action=tiles menu=hud`>`.
-   Pass: `tile.path` matches; traits such as `_x`/`_y`/`_alpha` have `drivenBy` lists whose `copy` sources name
-   real tiles and traits (compare with the HUD XML in `menus/main/hud_main_menu.xml`), `add`/`sub` constants
-   match the XML; at least one trait has `readBy`. `template` null with its reason (known gap).
-2. Take damage so the HP meter fades: call again at once. Pass: a `fades` entry on that tile's alpha.
-3. `path` missing: BAD_ARGUMENTS; a path that does not exist: NOT_FOUND with a Next line.
-
-Settles: Tile.Value.actions, Tile.reactionMap (including the bucket = key modulo size assumption), Tile.fadeList.
+1. `fnv_menu action=bindings menu=hud path=<HK_Item tile>`. Seen: HK_Item_7 x drivenBy decodes to 320 - 60 = 260;
+   readBy works (hotkey_selector width is read by HK_Item x). Before the fix readBy was always empty: the reaction
+   map holds ~6,700 entries in 37 buckets (chains ~180 long), more than the old 64-item walk.
+   Ops 2024/2025 (lparen/rparen) carry the group's operator as `groupOp`.
+2. Fades: after `player.additem 0000000F 1`, HUDMainMenu/Messages/message_bracket alpha 0 -> 255 over 0.35 s.
+3. Missing path: BAD_ARGUMENTS; a wrong path: NOT_FOUND. Seen: PASS.
