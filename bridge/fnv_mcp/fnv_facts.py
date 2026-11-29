@@ -209,74 +209,122 @@ SCRIPT_BLOCKS = (
 
 
 # ---- TOOL-BUILD-PLAN task 7 (fnv_physics collide, world, water, ragdoll; fnv_havok.py). 'proof' is the fnvsym
-# status (verified.csv) or where a layout comes from; 'live' stays 'pending' until the batch's live check
-# (bridge/docs/history/livecheck-nt-physics.md) settles it.
+# status (verified.csv) or where a layout comes from; 'live' is the result of the batch's live check
+# (bridge/docs/history/livecheck-nt-physics.md, run 2026-11-30).
 FACTS.update({
     'physics.collide_rule': {
         'address': 0x00C84740, 'proof': 'decomp name only (FUN_00c84740, staging/blk_00c80000_o2.cpp); rule read '
-        'from its disassembly', 'live': 'pending',
+        'from its disassembly',
+        'live': ('2026-11-30 passed: 368 ordered info pairs (clutter, statics, live and dead biped bodies, '
+                 'char-controller capsules, phantoms, synthetic trigger, layer 40, linked, no-collision infos), '
+                 'Python rule = engine call 0x00C84740 in every case; collide engineCheck agrees on 4 ref pairs'),
         'evidence': "bhkCollisionFilter pair rule, cdecl (infoA, infoB) -> byte; reached from the filter's "
                     'collidable-pair slot 0x00C84880 (slot 1 of vtable 0x010C3C0C, the +0x8 sub-object of '
                     'bhkCollisionFilter 0x010C3C18). Not symmetric: evaluated in both orders. Called only behind '
                     'allow_unproven (an act call: engine_control full), guarded.'},
     'physics.group_filter_rule': {
         'address': 0x00E48830, 'proof': 'decomp name only (hkpGroupFilter::ShouldCollide, '
-        'havok/physics/collide/filter/group/hkpgroupfilter.cpp)', 'live': 'pending',
+        'havok/physics/collide/filter/group/hkpgroupfilter.cpp)',
+        'live': ('2026-11-30 not reached: every world seen (2 interiors, the Mojave exterior) holds a '
+                 'bhkCollisionFilter; the fallback stays unchecked'),
         'evidence': 'thiscall (hkBool* out, infoA, infoB), ret 0xC; masks at filter +0x34 (Havok 7.1 reflection). '
                     'Used only when a world holds a plain hkpGroupFilter; the game worlds hold a bhkCollisionFilter.'},
     'physics.layer_masks': {'address': 0x01267F20, 'proof': 'disassembly of 0x00C84740 (uint64 per layer)',
-                            'live': 'pending', 'evidence': 'row = layer of A, bit = layer of B'},
+                            'live': ('2026-11-30 passed: read live, rule agrees with the engine; not symmetric: '
+                                     'row/column 37 (line of sight) against 5, 14, 16, 29, 30, 32, 35, 36 differs by '
+                                     'order'), 'evidence': 'row = layer of A, bit = layer of B'},
     'physics.part_masks': {'address': 0x01268078, 'proof': 'disassembly of 0x00C84740 (uint32[32])',
-                           'live': 'pending', 'evidence': 'row = part of A, bit = part of B (biped bodies)'},
+                           'live': ('2026-11-30 passed: read live, symmetric; biped and dead-biped pairs of one ragdoll'
+                                    ' agree with the engine'),
+                           'evidence': 'row = part of A, bit = part of B (biped bodies)'},
     'physics.filter_info_bits': {'proof': 'proven CFilter::GetLayer 0x0043B4D0 (& 0x7F), GetPart 0x004D9DA0 '
-                                 '(>> 8 & 0x1F), GetGroup 0x004A3A20 (>> 16)', 'live': 'pending',
+                                 '(>> 8 & 0x1F), GetGroup 0x004A3A20 (>> 16)',
+                                     'live': ('2026-11-30 passed: ashtray 0x00E2000A props, floor 0x01510001 static, '
+                                              'Doc Mitchell bodies 0x015Fpp08 biped then 0x015Fpp1D dead biped; 0x4000 '
+                                              'and 0x8000 checked against the engine'),
                                  'evidence': 'flags 0x4000 (no collision) and 0x8000 (linked) from 0x00C84740'},
     'physics.hkpWorldObject.filterInfo': {'offset': 0x2C, 'proof': 'Havok 7.1 reflection (collidable +0x10, broad '
                                           'phase handle +0x14, filter data +0x8); proven getter 0x0043B540',
-                                          'live': 'pending', 'evidence': 'include/havok/hkpWorldObject.h'},
+                                          'live': ('2026-11-30 passed: bodies and phantoms give their layer and group '
+                                                   '(char controller 30, camera 35, actor zone 22) and the engine '
+                                                   'agrees on them'), 'evidence': 'include/havok/hkpWorldObject.h'},
     'physics.hkpWorld.collisionFilter': {'offset': 0x7C, 'proof': 'Havok 7.1 reflection; JIP havok.h agrees',
-                                         'live': 'pending', 'evidence': 'class bhkCollisionFilter (RTTI)'},
-    'physics.GetbhkWorld': {'address': 0x004543C0, 'proof': 'proven TESObjectCELL::GetbhkWorld', 'live': 'pending',
+                                         'live': ('2026-11-30 passed: bhkCollisionFilter in GSDocMitchellHouse, '
+                                                  'LakeMeadCaveINT and the Mojave exterior'),
+                                         'evidence': 'class bhkCollisionFilter (RTTI)'},
+    'physics.GetbhkWorld': {'address': 0x004543C0, 'proof': 'proven TESObjectCELL::GetbhkWorld',
+        'live': ('2026-11-30 passed: interior 0x18122E80, exterior 0x186951F0 (a bhkWorldM), another interior '
+                 '0x206594B0'),
                             'evidence': 'thiscall on the cell (ref +0x40); interior: ExtraHavok, else the exterior world'},
     'physics.bhkWorld.collisionEnabled': {'offset': 0x15, 'proof': 'setter 0x00454380 body (its name '
                                           'bhkWorld::SetEnabled is rejected); JIP bCollisionEnabled',
-                                          'live': 'pending', 'evidence': 'byte'},
-    'physics.hkpWorld.fields': {'proof': 'Havok 7.1 reflection (include/havok/hkpWorld.h)', 'live': 'pending',
+                                          'live': ('2026-11-30 passed: tcl makes it false (and the world stops '
+                                                   'stepping), tcl again true'), 'evidence': 'byte'},
+    'physics.hkpWorld.fields': {'proof': 'Havok 7.1 reflection (include/havok/hkpWorld.h)',
+        'live': ('2026-11-30 passed: gravity -98.1 Havok (-686.6 game units), 404 entities and 14 phantoms indoors, '
+                 '2057 entities outdoors; islands change as a corpse falls'),
                                 'evidence': 'simulation +0x08, gravity +0x10, fixed island +0x20, islands +0x28/+0x34, '
                                             'pending +0x8C, queued +0x90, critical locks +0x94, locked +0xBC, want '
                                             'deactivation +0xD5, phantoms +0x110'},
     'physics.hkpSimulation.time': {'offset': 0x14, 'proof': 'Havok 7.1 reflection (hkpSimulation.h)',
-                                   'live': 'pending', 'evidence': 'two floats; they change while the world steps'},
+                                   'live': ('2026-11-30 passed: moves while running; still while paused (fnv_time '
+                                            'pause), in a message box, and with tcl'),
+                                   'evidence': 'two floats; they change while the world steps'},
     'physics.island.entities': {'offset': 0x48, 'proof': 'JIP havok.h hkpSimulationIsland rigidBodies (no reflection '
-                                'entry)', 'live': 'pending', 'evidence': 'hkArray of entities'},
-    'physics.GetWaterHeight': {'address': 0x0045CBC0, 'proof': 'proven TES::GetWaterHeight', 'live': 'pending',
+                                'entry)',
+                                    'live': ('2026-11-30 passed: the active island of a falling corpse holds its 18 '
+                                             'bodies'), 'evidence': 'hkArray of entities'},
+    'physics.GetWaterHeight': {'address': 0x0045CBC0, 'proof': 'proven TES::GetWaterHeight',
+        'live': ('2026-11-30 passed: Lake Las Vegas surface 3000 by ref and by position, LakeMeadCaveINT 1064, none '
+                 'indoors in GSDocMitchellHouse and on loaded Goodsprings land; a point in an unloaded exterior cell '
+                 'gets the worldspace default (-2300 there)'),
                                'evidence': 'thiscall on *g_TES (the TES* held at 0x011DEA10) with (NiPoint3*, cell or 0), ret 8, float; '
                                            '-FLT_MAX (0x01015F5C) means no water'},
     'physics.cell.hasWater': {'offset': 0x24, 'proof': 'proven TESObjectCELL::HasWater 0x004518E0 (mask 2)',
-                              'live': 'pending', 'evidence': 'cell extra list at +0x28 (GetbhkWorld); water form: '
+                              'live': ('2026-11-30 passed: true in Lake Las Vegas and LakeMeadCaveINT, false in '
+                                       'GSDocMitchellHouse; water forms 0017B612 and 001009CA'),
+                              'evidence': 'cell extra list at +0x28 (GetbhkWorld); water form: '
                                                              'extra type 3 +0x0C (proven GetWaterType 0x0041E130)'},
     'physics.ref.water': {'proof': 'proven GetRelevantWaterHeight 0x0057B0A0 (+0x64 -> +8); QUnderwater 0x0057B200 '
-                          '(probable: +0x64 -> +4); proven Actor::IsSwimming 0x005A2030 (+0x14D)', 'live': 'pending',
+                          '(probable: +0x64 -> +4); Actor::IsSwimming 0x005A2030 (+0x14D, isSwimmingFlag); swimming = '
+                          'controller state +0x3F0 == 5 (process +0x138)',
+                              'live': ('2026-11-30 passed with a change: underwater count 18 and height 3000 under the '
+                                       'lake, 0 at the surface; camera byte true under water, false above; +0x14D '
+                                       '(IsSwimming) is 0 for the swimming player (console IsSwimming 0, '
+                                       'IsPlayerSwimming 1), so swimming now comes from the controller state 5'),
                           'evidence': 'camera under water: byte 0x011C7A59 (proven getter 0x004E2180)'},
     'physics.Actor.ragdollController': {'offset': 0xAC, 'proof': 'proven Actor::UpdateRagdollAnimation 0x00888970 '
-                                        'body; CommonLibNV Actor.h and xNVSE agree', 'live': 'pending',
+                                        'body; CommonLibNV Actor.h and xNVSE agree',
+                                            'live': ('2026-11-30 passed: Doc Mitchell and the player, class '
+                                                     'bhkRagdollController'),
                                         'evidence': 'bhkRagdollController (vtable 0x010C4DDC)'},
     'physics.bhkRagdollController.fields': {
         'proof': 'CommonLibNV bhkRagdollController.h; +0x48 also in the class-proven 0x00C7D030 body; IK getters '
-        'proven (0x005BA540 +0xB1, 0x005BA360 +0x21D, 0x005BA180 +0x220)', 'live': 'pending',
-        'evidence': 'update type +0x0C, fully dynamic +0x40, ragdoll anim +0x41, ease out +0x43, instance +0x48 '
+        'proven (0x005BA540 +0xB1, 0x005BA360 +0x21D, 0x005BA180 +0x220)',
+            'live': ("2026-11-30 partly: instance +0x48 (RTTI hkaRagdollInstance), group +0x5C (= the bodies' group: "
+                     '351 Doc, 9 player), ragdoll anim +0x41 true alive, false dead; +0x40 stayed 0 on a falling '
+                     'corpse, so it is not reported'),
+        'evidence': 'update type +0x0C, +0x40 (CommonLibNV "fully dynamic"; not reported), ragdoll anim +0x41, ease out +0x43, instance +0x48 '
                     '(checked by RTTI before use), group +0x5C'},
     'physics.hkaRagdollInstance': {'proof': 'Havok 7.1 reflection (hkaRagdollInstance.h, hkaSkeleton.h)',
-                                   'live': 'pending', 'evidence': 'bodies +0x08, constraints +0x14, bone map +0x20, '
+                                   'live': ('2026-11-30 passed: 18 bodies, 17 constraints, bone names Bip01 ... per '
+                                            'body'), 'evidence': 'bodies +0x08, constraints +0x14, bone map +0x20, '
                                                                   'skeleton +0x2C (bones +0x18, 8 bytes each)'},
     'physics.constraint_limits': {'proof': 'Havok 7.1 reflection (hkpConstraintInstance, hkpRagdollConstraintData, '
-                                  'atom headers); the hinge limit atom is found by its type id (14) only',
-                                  'live': 'pending',
+                                  'atom headers); the hinge limit atom: +0xC0 seen live, type id 14 checked, else a scan',
+                                  'live': ('2026-11-30 passed: twist/cone/plane on 9 ragdoll constraints (cone min is '
+                                           "Havok's -100 rad: reported null); hinge atom at +0xC0 on all 8 hinges of a "
+                                           'live and a dead Doc Mitchell (knees -50..87.3, ankles -34.1..3.6, elbows '
+                                           '-130..0, wrists -35..45); the game wraps most in '
+                                           'ahkpMalleableConstraintData'),
                                   'evidence': 'instance data +0x0C, entities +0x14/+0x18, name +0x28; ragdoll atoms '
                                               '+0x10: twist +0xEC (type 15), cone +0x100 and plane +0x114 (type 16), '
                                               'min +8, max +0xC radians'},
     'physics.hkpRigidBody.fields': {'proof': 'Havok 7.1 reflection; motion type +0xE8 and velocity +0x1B0 as used by '
-                                    'fnv_physics body', 'live': 'pending', 'evidence': 'world +0x08, name +0x74'},
+                                    'fnv_physics body',
+                                        'live': ('2026-11-30 passed: world +0x08 (sameWorld true), name +0x74 = bone '
+                                                 'name, motion +0xE8 keyframed alive, sphere/box inertia dead; speed 0 '
+                                                 'still, up to 88 falling'), 'evidence': 'world +0x08, name +0x74'},
 })
 
 # Tool build task 6 (gameplay AI, fnv_gameplay.py). Proof is the fnvsym verified.csv status of the address (proven,

@@ -55,7 +55,7 @@ Settles: `physics.GetbhkWorld`, `physics.bhkWorld.collisionEnabled`, `physics.hk
    Pass: `worldClass` names an hkpWorld class (`hkpWorld` or `ahkpWorld`); `filterClass` is `bhkCollisionFilter`;
    `collisionEnabled` is `true`; `stepping` is `true`; `entities` is above 0 and `islands.active.biggest` is not null
    when something is moving (drop an item first: `fnv_physics action=set` gives it a velocity); gravity z is about
-   -68 (Havok -9.8 shown in game units).
+   -687 (the world holds -98.1 Havok units, shown in game units; corrected 2026-11-30, was "about -68").
 2. Run the console command `tcl` (ToggleCollision) with `fnv_console`, call world again: `collisionEnabled` is now
    `false`. Run `tcl` again to restore it.
 3. Pause the game (open the Pip-Boy, or `fnv_time` pause) and call world: `stepping` is `false`.
@@ -89,8 +89,9 @@ Settles: `physics.Actor.ragdollController`, `physics.bhkRagdollController.fields
    `constraints.total` is `bodies.total - 1`; most constraints have type `hkpRagdollConstraintData` (or a
    malleable wrapper opened to it) with `twist`, `cone` and `plane` limits inside plus or minus 180 degrees; the
    knees and elbows are `hkpLimitedHingeConstraintData` with a `hinge` limit.
-2. Kill the NPC (or `fnv_actor_control`) and call again while the body falls: `fullyDynamic` true, `motion`
-   `dynamic`, `speed` above 0, `layerName` `dead biped` on some rows.
+2. Kill the NPC (or `fnv_actor_control`) and call again while the body falls: `dynamicBodies` equals the
+   body count, `motion` `sphere inertia` or `box inertia` (dynamic kinds), `speed` above 0, `layerName` `dead biped`.
+   (Corrected 2026-11-30: the controller's +0x40 "fully dynamic" stayed 0 on a falling corpse and is no longer shown.)
 3. The player in third person: `ref=player` works the same way.
 4. If `instance` is null (the RTTI check failed), the controller +0x48 offset is wrong: record the class found. If the
    limits are all null, the atom offsets are wrong: record the constraint data class and dump 0x140 bytes of it with
@@ -102,3 +103,28 @@ Settles: `physics.Actor.ragdollController`, `physics.bhkRagdollController.fields
   refuses with NO_BODY and points to ragdoll.
 - world memory use: not read (`memory` is null); hkpWorld::calcContentStatistics has no proven entry point.
 - water zones (ExtraWaterZoneMap, type 0x7E) are not listed: their NiTMap content was not checked.
+
+## Result (2026-11-30)
+
+Run in the MO2 Dev profile from `coc GSDocMitchellHouse`, then `coc GoodspringsSource`, `coc LakeLasVegas` and
+`coc LakeMeadCaveINT`. Every `physics.*` fact in `fnv_facts.py` now carries its live result. Report:
+`.superpowers/sdd/TOOL-BUILD-PLAN/live-7-report.md` in the main checkout (not tracked here).
+
+- **collide:** passes. Ashtray (props) on two statics and on a metal box: `collide` true at `layer_table`,
+  `engineCheck` agrees in both orders. Beyond the steps above, the rule was compared with the engine on 368 ordered
+  filter-info pairs (live and dead ragdoll bodies, the player's and Doc Mitchell's char-controller capsules from the
+  world's phantom list, camera, door detection and actor zone phantoms, synthetic trigger, layer-40, linked and
+  no-collision infos): no mismatch. The live layer table is not symmetric for layer 37 (line of sight) against layers
+  5, 14, 16, 29, 30, 32, 35 and 36, so `orderDependent` can be true for real pairs.
+- **collide, step 5 (trigger):** not possible as built. A trigger activator (Goodsprings `0015D9F4`, the Wild
+  Wasteland trigger `00171B43`) has a collision object with no world object, so collide refuses with NO_BODY; the
+  trigger-layer rule was checked on synthetic infos instead (agrees). A gap, like actors.
+- **world:** passes (interior, exterior `bhkWorldM`, `tcl`, `fnv_time pause`; a message box also stops stepping).
+- **water:** passes after two fixes: `swimming` now comes from the character controller state (the IsSwimming byte
+  +0x14D reads 0 for the swimming player; it is kept as `isSwimmingFlag`), and `cameraUnderwater` was never filled
+  (the player check compared the form id with `0x00000014`). Wading was not tried. A position in an exterior cell
+  that is not loaded gets the worldspace's default water height (-2300 in the Mojave), not null.
+- **ragdoll:** passes after fixes: the game's constraint data classes have Bethesda's `a` prefix
+  (`ahkpMalleableConstraintData`), so the wrapper was not opened and most limits were null; a cone's min is Havok's
+  -100 rad (no lower bound) and is now null; the hinge angle-limit atom is at +0xC0 on all 8 hinges (live and dead),
+  now read there first.
