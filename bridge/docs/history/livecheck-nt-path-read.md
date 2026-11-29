@@ -143,3 +143,37 @@ says which facts it settles. When a check passes, change that fact's `live` to t
 4. Call `fnv_pathing action=obstacles` with no argument. Pass: it lists the cutting obstacles of the loaded cells,
    the crate among them.
 5. Remove the placed objects with `fnv_place action=remove`.
+
+## Results (live check 2026-11-30)
+
+Run in the Prospector Saloon and the Goodsprings exterior. The facts are settled in `fnv_facts.PATHING_FACTS`.
+
+- **R2 navmesh toggle: refused.** `ToggleNavMesh` crashed the game: the nav root node 0x011D6E5C is null in the
+  shipped game, and AddDrawOnlyNavMeshes faults at 0x006A38B9. `fnv_render toggle name=navmesh` now refuses with
+  NOT_AVAILABLE while the root is null.
+- **R2 pathing_info:** the long name works, flag 0 -> 1 -> 0.
+- **R2 obstacles:** refused without `allow_unproven`. With it, the manager is 0x011D71E0, the flag at +0x198 goes
+  0 -> 1 -> 0, and a magenta box shows on the Goodsprings gate 0010757E.
+- **R5:** no pathing warning could be produced (package AI replaced every goto goal). The preset read 0 rows.
+- **R6:** the RTTI class is `NavMesh`. The engine cross-check agreed at 40 of 40 saloon points and, after the lookup
+  took the engine's window (point at most 64 over the triangle, 180 under), at 18 of 18 Goodsprings points.
+  - Heights against `fnv_raycast ground_at`: within 5 units at 30 of 40 saloon points (the rest are furniture or
+    raised navmesh, 6 to 11 units) and 10 of 18 Goodsprings points (coarse triangles on slopes, up to 21).
+  - `ground_at` started its ray 8000 units up and hit the saloon ceiling. It now takes `z`: the ray then starts 100
+    over it.
+  - The door portal array (+0x58) of the main saloon mesh was empty although its NVDP has 3 entries. The door
+    action now also reads the NavMeshInfo door list (+0x44) and the triangle flag 0x400; this reproduced the NVDP
+    pairs exactly.
+  - Border edges link as `portal` to the mesh across the border, on the right triangle. Cover rows have levels 1 to
+    11 in Goodsprings. DisableNavMesh / EnableNavMesh flip `disabled`.
+- **R7:** the door state never left idle (no NPC reached a door); avoidDetect was 0.249 and 0.288 while the avoid
+  state was OK. goalZTolerance read 180 on a plain request.
+- **R9:** scan flags nothing for idle or walking NPCs. Two fixes: a path that is still building after the wait is a
+  problem (an NPC sent behind a locked door stayed "building path" for over a minute), and a stale static-avoidance
+  byte on an idle NPC is not.
+- **R26:** the saloon door reads Locked through its linked door's lock (GetLocked 1, level 0). A door inside one cell
+  is no longer reported as missing a portal when its closed-door triangles hold it.
+- **R27:** an actor with no request was "Walks (virtually)"; it is now "No path: no pathing request". The essential
+  flag matched IsEssential for four actors. No teleport was seen.
+- **R33:** only the two gates cut the Goodsprings navmesh (9 triangles each, around a hole under the gate). A placed
+  crate and a tin can are not obstacles: the manager has no entry for them.

@@ -623,7 +623,81 @@ PATHING_FACTS = {
     'ObstacleData.layout': _pf('commonlibnv: parent array +0x08, box +0x40, aabb +0x58, active +0x74, navmeshes +0x78; '
                                'UpdateObstacleActiveStatus 0x006C3440 (proven) sets +0x74', 'layout'),
     'ReferenceObstacleArray.layout': _pf('commonlibnv: form id +0x08, obstacles +0x0C', 'layout'),
+    # found by the live check (2026-11-30)
+    'NavRender.xspNavRoot': _pf('the nav root node AddDrawOnlyNavMeshes 0x006A37A0 attaches each cell\'s draw to '
+                                '(navmeshrender.cpp:841); nothing in the shipped game builds it', 'decomp',
+                                0x011D6E5C),
+    'NavMeshTriangle.doorPortalFlag': _pf('flag 0x400 on a door-portal triangle; NavMesh::LoadForm clears it with '
+                                          'the NVDP entry when the door is missing', 'decomp'),
 }
+# Live check 2026-11-30 (docs/history/livecheck-nt-path-read.md; report live-1-report.md): Prospector Saloon and
+# Goodsprings. A fact the check could not reach stays 'pending' with the reason.
+_PATHING_LIVE = {
+    'Cmd_ToggleNavMesh_Execute': '2026-11-30 failed: crashes the shipped game (nav root 0x011D6E5C null, access '
+                                 'violation in AddDrawOnlyNavMeshes 0x006A38B9); fnv_render refuses it while the root '
+                                 'is null (NOT_AVAILABLE)',
+    'navmesh_draw_flag': 'pending (2026-11-30: ToggleNavMesh cannot run in the shipped game; the flag read 0)',
+    'Cmd_TogglePathingInfoFunction_Execute': '2026-11-30 passed: the long console name is accepted, flag 0 -> 1 -> 0',
+    'pathing_info_flag': '2026-11-30 passed: 0x011D73CC flipped 0 -> 1 -> 0 by two toggles',
+    'NavMeshObstacleManager::GetInstance': '2026-11-30 passed: guarded call returned 0x011D71E0; its FormIDMap '
+                                           'listed the Goodsprings gate 0010757E with active obstacles',
+    'NavMeshObstacleManager::DrawObstacles': '2026-11-30 passed: guarded call, no fault; a magenta box appeared on '
+                                             'the gate 0010757E (fnv_photo)',
+    'NavMeshObstacleManager.bDrawObstacles': '2026-11-30 passed: +0x198 read 0 -> 1 -> 0 with DrawObstacles(1/0)',
+    'NavMeshObstacleManager.FormIDMap': '2026-11-30 passed: the gate is registered with active obstacles; a placed '
+                                        'CrateLarge01 and TinCan01 are not (statics are no obstacles)',
+    'TESObjectCELL.navMeshArray': '2026-11-30 passed: the saloon lists 0011EBC9 and 0010A1DA (4 and 115 triangles, '
+                                  'matching the NAVM records), Goodsprings 17 meshes',
+    'NavMesh.layout': '2026-11-30 passed: vertex/triangle counts match NVVX/NVTR (105/115); FindTriangleForLocation '
+                      'agreed at 40/40 saloon and 18/18 Goodsprings points; closed doors +0x68 = 00107C77 on '
+                      'triangles 16, 32. The door portal array (+0x58) was empty on 0010A1DA although NVDP has 3 '
+                      'entries: portals are also taken from the NavMeshInfo doors and flag 0x400',
+    'NavMeshTriangle.layout': '2026-11-30 passed: neighbours checked both ways (42 <-> 40), cover levels 1-11 read '
+                              'in Goodsprings, 0x1000 on the closed-door triangles 16 and 32',
+    'NavMeshTriangle::EdgeHasExtraInfo': '2026-11-30 passed: border edges at y 0 link type portal to NavMeshInfo '
+                                         '0x3E020A10 (navmesh 0017B651) triangle 229, which is the triangle across '
+                                         'the border',
+    'NavMeshTriangle::GetEdgeCoverData': '2026-11-30 passed: Goodsprings cover rows with levels 1, 5, 6 and 11 '
+                                         'beside buildings; none in the saloon (no cover in its NVTR)',
+    'NavMesh::FindTriangleForLocation': '2026-11-30 passed: guarded calls agree everywhere once the lookup uses the '
+                                        'engine window (point at most 64 over the triangle, double 0x010240C0 = '
+                                        '64.0, and 180 under); with +-512 9 of 38 outdoor points disagreed',
+    'NavMeshInfo.layout': '2026-11-30 passed: flags +0x08 0x20 -> 0x30 with DisableNavMesh, doors +0x44 (3 door refs '
+                          'on 0010A1DA), navmesh pointer +0x54',
+    'NavMeshInfo::GetDisabled': '2026-11-30 passed: DisableNavMesh 0011EBC9 -> disabled true, EnableNavMesh -> false',
+    'NavMeshStaticAvoidNode.layout': 'pending (2026-11-30: no cell with static avoid nodes found; the 0010A1DA count '
+                                     'at +0xF4 changed 0 -> 1 at run time, so the array may not be static only)',
+    'NiTMap.layout': '2026-11-30 passed: the obstacle maps of 00177F70 and 00177F72 gave the two gates, 9 triangles '
+                     'each, around a hole under the gate',
+    'DetailedActorPathHandler.doorState': 'pending (2026-11-30: goto through a locked or unlocked saloon door never '
+                                          'reached the door handler: the path stayed "building" or the package took '
+                                          'over; the state read 0 idle throughout)',
+    'ActorMover.doorFormId': 'pending (2026-11-30: no NPC waited at a door, see doorState)',
+    'DetailedActorPathHandler.avoidDetect': '2026-11-30 passed: 0.249 and 0.288 while the avoid state was OK, 0 '
+                                            'otherwise (PrintCurrentStatus prints detect only then)',
+    'PathingRequest.goalZTolerance': 'pending (2026-11-30: 180.0 read on a plain location request; the goal-Z '
+                                     'failure could not be forced, the package replaced the goto goal)',
+    'PathingRequest::CreateRequestForType': 'pending (2026-11-30: {0, location} seen on plain requests only; no '
+                                            'flee request)',
+    'TESObjectDOOR.flags': '2026-11-30 partly: +0x84 read 0 for RamshackleScrapDoor01 (FNAM flags empty), the sounds '
+                           'at +0x78/+0x7C and the next object at +0x90; no minimal-use door found',
+    'Cmd_CalcLowPathToPoint_Execute': '2026-11-30 passed as a reference: locked (via the linked door\'s lock), '
+                                      'disabled navmesh and portal checks agree with GetLocked and DisableNavMesh',
+    'VirtualActorPathHandler.layout': 'pending (2026-11-30: no low-process actor with a request found; Cass and '
+                                      'Boone had none)',
+    'LowProcess::RunProcessUpdate': 'pending (2026-11-30: no teleport seen)',
+    'TESActorBaseData.flags': '2026-11-30 passed: essential from base +0x34 & 2 matched IsEssential for Hollis Webb '
+                              '(1), Sunny Smiles, Easy Pete and Cass (0)',
+    'ObstacleData.layout': '2026-11-30 passed: active +0x74 true, +0x58/+0x64 a min/max box around the gate (x '
+                           '-73098..-72992, y 1271..1287, z 8703..8770), parent array gives its form id',
+    'ReferenceObstacleArray.layout': '2026-11-30 passed: form id +0x08 named the gates 0010757E and 00107570',
+    'NavRender.xspNavRoot': '2026-11-30 passed: read 0 in the saloon after launch; ToggleNavMesh crashed on it',
+    'NavMeshTriangle.doorPortalFlag': '2026-11-30 passed: 0010A1DA triangles 34, 46 and 68 carry 0x400; giving each '
+                                      'to the nearest NavMeshInfo door reproduced the NVDP pairs (00107C78, '
+                                      '0010618E, 00108BC7) exactly',
+}
+for _name, _text in _PATHING_LIVE.items():
+    PATHING_FACTS[_name]['live'] = _text
 FACTS.update(PATHING_FACTS)
 # ---- end task 1 ----
 # fnv_pathing act actions (task 2, fnv_pathact.py): every function, offset and layout goto, record, route, compare and
