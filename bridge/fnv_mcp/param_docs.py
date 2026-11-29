@@ -504,7 +504,7 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                'name': 'Optional file name prefix for the saved PNG files.'},
  'fnv_physics': {'action': 'controller, body, set (velocity or impulse), triggers, projectiles, query (spot free), '
                            'layers, collide (pair rule), world (Havok world), water (surface), ragdoll.',
-                 'allow_unproven': 'For action=collide: also run the rule in the engine (no proven name) as a check.',
+                 'allow_unproven': 'For action=collide: also run the rule in the engine (no proven name; needs engine_control full).',
                  'velocity': 'For action=set: [x, y, z] in game units per second (an actor: a push).',
                  'angular_velocity': 'For action=set: [x, y, z] in radians per second.',
                  'impulse': 'For action=set: [x, y, z], mass x units per second.',

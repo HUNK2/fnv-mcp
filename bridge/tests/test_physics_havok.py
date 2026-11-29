@@ -2,7 +2,16 @@
 needed): the re-implemented filter rules step by step, and each action's reads, calls and refusals."""
 import math
 import struct
+import sys
 import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from mcp import Client  # noqa: E402
+
+from fnv_mcp.server import make_server  # noqa: E402
+from test_stab_gate import GateFixture  # noqa: E402
 
 from fnv_mcp import fnv_havok
 from fnv_mcp.fnv_conv import ConvError
@@ -148,7 +157,8 @@ class CollideTests(unittest.TestCase):
         body_memory(m, A, 0x40000, info(4, group=1))
         body_memory(m, B, 0x50000, info(1, group=2))
         m.put(WORLD + 0x7C, u32(FILTER))
-        m.put(fnv_havok.LAYER_MASKS + 4 * 8, struct.pack('<Q', 1 << 1))
+        m.put(fnv_havok.LAYER_MASKS + 4 * 8, struct.pack('<Q', 1 << 1))     # clutter <-> static, both rows
+        m.put(fnv_havok.LAYER_MASKS + 1 * 8, struct.pack('<Q', 1 << 4))
         m.put(FILTER + 0x34 + 4 * 4, u32(1 << 1))
         live = FakeLive(m, {'a': A, 'b': B}, {FILTER: cls})
         live.on_call[fnv_havok.COLLIDE_RULE] = lambda this, args: {'eax': '00000001'}
@@ -166,28 +176,51 @@ class CollideTests(unittest.TestCase):
         self.assertIs(out['collide'], True)
         self.assertEqual(out['rule'], 'layer_table')
         self.assertEqual(out['filterClass'], 'bhkCollisionFilter')
-        self.assertIsNone(out['engine'])
+        self.assertEqual([o['engine'] for o in out['orders']], [None, None])
         self.assertIn('allow_unproven', out['engineCheck'])
         self.assertEqual(live.calls, [])
         self.assertTrue(out['sameWorld'])
 
-    def test_cross_check_calls_the_cdecl_rule_once(self):
+    def test_cross_check_calls_the_cdecl_rule_in_both_orders(self):
         live = self.make()
         out = HavokTools(live).collide('a', 'b', allow_unproven=True)
-        self.assertEqual(live.calls, [(fnv_havok.COLLIDE_RULE, None, [info(4, group=1), info(1, group=2)], 'cdecl')])
+        self.assertEqual(live.calls, [(fnv_havok.COLLIDE_RULE, None, [info(4, group=1), info(1, group=2)], 'cdecl'),
+                                      (fnv_havok.COLLIDE_RULE, None, [info(1, group=2), info(4, group=1)], 'cdecl')])
         self.assertEqual(out['engineCheck'], 'agrees')
+        self.assertIs(out['collide'], True)
+        self.assertFalse(out['orderDependent'])
+
+    def test_an_asymmetric_table_gives_null_and_both_orders(self):
+        live = self.make()
+        live.memory.put(fnv_havok.LAYER_MASKS + 1 * 8, bytes(8))     # row 4 has bit 1, row 1 lacks bit 4 (review I2)
+        out = HavokTools(live).collide('a', 'b')
+        self.assertIsNone(out['collide'])
+        self.assertTrue(out['orderDependent'])
+        self.assertEqual(out['rule'], 'order_dependent')
+        self.assertEqual([(o['order'], o['collide'], o['rule']) for o in out['orders']],
+                         [('ab', True, 'layer_table'), ('ba', False, 'layer_table')])
+        self.assertIn('depends on the order', out['verdict'])
+
+    def test_layer_40_exception_holds_for_a_only(self):
+        live = self.make()
+        live.memory.put(0x40500 + 0x2C, u32(info(40, flags=0x4000)))
+        out = HavokTools(live).collide('a', 'b')
+        self.assertEqual([o['rule'] for o in out['orders']], ['group_zero', 'no_collision_flag'])
+        self.assertTrue(out['orderDependent'])
 
     def test_a_disagreeing_engine_is_reported(self):
         live = self.make()
         live.on_call[fnv_havok.COLLIDE_RULE] = lambda this, args: {'eax': '00000100'}    # al = 0
         out = HavokTools(live).collide('a', 'b', allow_unproven=True)
-        self.assertIs(out['engine'], False)
+        self.assertEqual([o['engine'] for o in out['orders']], [False, False])
         self.assertTrue(out['engineCheck'].startswith('DIFFERS'))
 
     def test_group_filter_world_uses_the_havok_rule_and_its_thiscall(self):
         live = self.make('hkpGroupFilter')
+        live.memory.put(FILTER + 0x34 + 1 * 4, u32(1 << 4))
         out = HavokTools(live).collide('a', 'b', allow_unproven=True)
         self.assertIs(out['collide'], True)
+        self.assertEqual(len(live.calls), 2)
         call = live.calls[0]
         self.assertEqual((call[0], call[1], call[3]), (fnv_havok.GROUP_FILTER_RULE, '0x%08X' % FILTER, 'thiscall'))
         self.assertEqual(call[2][1:], [info(4, group=1), info(1, group=2)])
@@ -280,6 +313,8 @@ class WorldTests(unittest.TestCase):
 
 
 # ------------------------------------------------------------------ water
+TES, ROCK = 0x23000, 0x24000
+
 class WaterTests(unittest.TestCase):
     def make(self, height):
         m = Memory()
@@ -292,7 +327,8 @@ class WaterTests(unittest.TestCase):
         m.put(CELL + 0x24, b'\x02')
         m.put(CELL + 0x2C, u32(0x1F000))                  # extra list head: type 3 water
         m.put(0x1F000 + 4, bytes([3]) + bytes(3) + u32(0) + u32(0x22000))
-        live = FakeLive(m, {'player': PLAYER})
+        m.put(fnv_havok.G_TES, u32(TES))                 # g_TES holds the TES*
+        live = FakeLive(m, {'player': PLAYER, 'rock': ROCK})
         live.on_call[fnv_havok.GET_WATER_HEIGHT] = lambda this, args: {'result': height, 'eax': '0'}
         return live
 
@@ -300,8 +336,8 @@ class WaterTests(unittest.TestCase):
         live = self.make(50.0)
         out = HavokTools(live).water('player')
         call = live.calls[0]
-        self.assertEqual((call[0], call[1], call[3]), (fnv_havok.GET_WATER_HEIGHT, '0x%08X' % fnv_havok.TES_SINGLETON,
-                                                       'thiscall'))
+        # this is the TES object g_TES points to, not the address of g_TES (review C1)
+        self.assertEqual((call[0], call[1], call[3]), (fnv_havok.GET_WATER_HEIGHT, '0x%08X' % TES, 'thiscall'))
         self.assertEqual(call[2], [PLAYER + 0x30, CELL])          # the ref's own position, no heap block
         self.assertEqual(out['surface'], 50.0)
         self.assertEqual(out['depth'], 20.0)
@@ -318,6 +354,24 @@ class WaterTests(unittest.TestCase):
         self.assertIsNone(out['surface'])
         self.assertIsNone(out['depth'])
         self.assertIsNone(out['underwater'])
+
+    def test_no_tes_object_is_refused_before_any_call(self):
+        live = self.make(0.0)
+        live.memory.put(fnv_havok.G_TES, u32(0))
+        with self.assertRaises(ConvError) as e:
+            HavokTools(live).water(position=[1, 2, 3])
+        self.assertEqual(e.exception.code, 'NOT_READY')
+        self.assertIn('Next:', str(e.exception))
+        self.assertEqual(live.calls, [])
+
+    def test_a_ref_with_no_cell_and_no_3d_gives_nulls(self):
+        live = self.make(-3.4028234663852886e+38)
+        out = HavokTools(live).water('rock', position=[5, 6, 7])
+        self.assertEqual(live.calls[0][2][1], 0)
+        self.assertEqual(out['position'], [5.0, 6.0, 7.0])           # the position wins over the ref's own
+        for key in ('cell', 'cellHasWater', 'cellWater', 'underwaterCount', 'refWaterHeight', 'swimming'):
+            self.assertIn(key, out)
+            self.assertIsNone(out[key])
 
     def test_needs_a_point(self):
         with self.assertRaises(ConvError):
@@ -430,6 +484,21 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(ConvError) as e:
             PhysicsTools(FakeLive(Memory(), {})).run('nope', ref='x')
         self.assertIn('ragdoll', str(e.exception))
+
+
+
+class CollideGateTests(GateFixture, unittest.IsolatedAsyncioTestCase):
+    """Review I1: collide's call of the unproven rule is an act call, refused under engine_control read."""
+
+    async def test_allow_unproven_needs_full_control(self):
+        async with Client(make_server(self.project)) as client:
+            code, _ = await self.call(client, 'fnv_physics', {'action': 'collide', 'ref': 'player',
+                                                              'target': 'crosshair', 'allow_unproven': True})
+            self.assertEqual(code, 'CONTROL_DISABLED')
+            self.assertEqual(self.pipe_ops, [])
+            code, _ = await self.call(client, 'fnv_physics', {'action': 'collide', 'ref': 'player',
+                                                              'target': 'crosshair'})
+            self.assertNotEqual(code, 'CONTROL_DISABLED')
 
 
 if __name__ == '__main__':

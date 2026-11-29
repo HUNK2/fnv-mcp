@@ -8,8 +8,9 @@ the game showed and set `live` to `'failed: ...'`.
 
 ## Setup
 
-- Drive the branch in-process (CLAUDE.md "Live testing"), with `fnv.engine_control` = `read`: all four actions are
-  read actions. `collide` with `allow_unproven=true` makes one guarded engine call; it still runs under `read`.
+- Drive the branch in-process (CLAUDE.md "Live testing"). All four actions are read actions, except `collide` with
+  `allow_unproven=true`: it calls the rule (no proven name) in the engine, guarded, and is an act call, so steps 1.4
+  to 1.6 need `fnv.engine_control` = `full`. Do not touch real saves.
 - Load a test save or `coc GSDocMitchellHouse` (an interior with clutter, an NPC and a floor). Call `fnv_status`
   after the load.
 - Keep `fnv_physics body` at hand: it shows the chain from a reference to its Havok body.
@@ -27,16 +28,23 @@ Settles: `physics.collide_rule`, `physics.layer_masks`, `physics.part_masks`, `p
    Pass: `filterClass` is `bhkCollisionFilter`; `a.layerName` is `clutter` (or `props`), `b.layerName` is `static`
    (or `anim static`); `collide` is `true`; `sameWorld` is `true`; `engineCheck` says to pass allow_unproven.
 4. Call the same with `allow_unproven=true`.
-   Pass: `engine` equals `collide` and `engineCheck` is `agrees`. A `CALL_FAULTED` error or `DIFFERS` is a fail: write
-   down both filter infos (`a.filterInfo`, `b.filterInfo`) and the `layerRowA` value.
+   Pass: in both rows of `orders` (`ab` and `ba`), `engine` equals `collide`, and `engineCheck` is `agrees`. A
+   `CALL_FAULTED` error or `DIFFERS` is a fail: write down both filter infos (`a.filterInfo`, `b.filterInfo`) and the
+   `layerRowA` and `layerRowB` values. If `orderDependent` is true, record the pair: the live layer table is not
+   symmetric for it.
 5. A trigger: find a trigger box reference (an activator with a primitive; `fnv_refs_near` lists them; layer
    `trigger`) and call collide with the clutter item, `allow_unproven=true`. Pass: `engineCheck` is `agrees`
    (whatever `collide` says; the proposal expected false through the layer table).
 6. A ragdoll pair: kill an NPC (or use a dead body) so its ragdoll is live; from `fnv_physics action=ragdoll ref=<NPC>`
    note that every body has the same `group`. Two of its bodies have no reference of their own, so instead check
-   the rule on their infos: for the first two body rows, the rule step from `bhk_rule` (run it in Python on the two
-   `filterInfo` values) must match `fnv_engine_call function=0x00C84740 args=[<infoA>, <infoB>] convention=cdecl
-   allow_unproven=true` (low byte of eax). Pass: equal results; adjacent parts of a linked pair do not collide.
+   the rule on their infos. For the first two body rows, compute the rule in Python with the live tables (from the
+   bridge folder, with the game's tables read by `fnv_mem_read` at 0x01267F20, 1024 bytes, and 0x01268078, 128
+   bytes):
+   `from fnv_mcp.fnv_havok import bhk_rule; import struct; print(bhk_rule(A, B, list(struct.unpack('<128Q',
+   LAYERS)), list(struct.unpack('<32I', PARTS))))` with A, B the two `filterInfo` values as ints and LAYERS, PARTS
+   the bytes read. It must match `fnv_engine_call function=0x00C84740 args=[<infoA>, <infoB>] convention=cdecl
+   allow_unproven=true` (low byte of eax; engine_control full). Pass: equal results; adjacent parts of a linked pair
+   do not collide.
 
 ## 2. world (R35)
 

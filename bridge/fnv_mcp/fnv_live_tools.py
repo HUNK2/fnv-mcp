@@ -2685,9 +2685,11 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                                                                      angular_velocity=angular_velocity,
                                                                      impulse=impulse, seconds=seconds, position=position,
                                                                      radius=radius, allow_unproven=allow_unproven),
-                            # bug hunt 2026-11-18: triggers installs a code hook (record_hooks); collide, world and
-                            # water only read or call pure engine functions (task 7)
-                            'act' if action in ('set', 'triggers') else 'read')
+                            # bug hunt 2026-11-18: triggers installs a code hook (record_hooks). collide with
+                            # allow_unproven calls a function with no proven name: act, as fnv_engine_call is (task 7
+                            # review I1); world and water call proven pure functions only
+                            'act' if action in ('set', 'triggers') or (action == 'collide' and allow_unproven)
+                            else 'read')
 
     @server.tool(annotations=act)
     async def fnv_systems(action: Literal['formulas', 'formula', 'sweep', 'progression', 'needs', 'perk', 'barter',

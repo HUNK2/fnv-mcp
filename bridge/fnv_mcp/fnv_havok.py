@@ -28,7 +28,7 @@ COLLIDE_RULE = 0x00C84740           # bhkCollisionFilter pair rule (cdecl, two f
 GROUP_FILTER_RULE = 0x00E48830      # hkpGroupFilter::ShouldCollide (thiscall, hidden hkBool* first, ret 0xC)
 LAYER_MASKS, PART_MASKS = 0x01267F20, 0x01268078
 GET_BHK_WORLD = 0x004543C0          # TESObjectCELL::GetbhkWorld (proven)
-TES_SINGLETON, GET_WATER_HEIGHT = 0x011DEA10, 0x0045CBC0      # TES::GetWaterHeight(NiPoint3*, cell) (proven)
+G_TES, GET_WATER_HEIGHT = 0x011DEA10, 0x0045CBC0      # g_TES holds the TES*; TES::GetWaterHeight(NiPoint3*, cell) (proven)
 PLAYER_UNDERWATER = 0x011C7A59      # byte TESWaterSystem::GetPlayerUnderwater 0x004E2180 returns (proven)
 NO_WATER = -3.0e38                  # the engine's default height (0x01015F5C holds -FLT_MAX)
 NO_COLLISION_FLAG, LINKED_FLAG = 0x4000, 0x8000
@@ -164,42 +164,69 @@ class HavokTools:
         same_world = bool(world) and world == b['_world']
         flt = self._u32(world + 0x7C) if world else 0
         cls = self._class(flt)
-        result = rule = why = None
         masks = {}
         if cls == 'bhkCollisionFilter':
             raw = self.live.reads([(LAYER_MASKS, 128 * 8), (PART_MASKS, 32 * 4)])
             layer_masks = list(struct.unpack('<128Q', raw[0])) if raw[0] else [0] * 128
             part_masks = list(struct.unpack('<32I', raw[1])) if raw[1] else [0] * 32
-            result, rule, why = bhk_rule(info_a, info_b, layer_masks, part_masks)
-            masks = {'layerRowA': '0x%016X' % layer_masks[a['layer']], 'partRowA': '0x%08X' % part_masks[a['part']]}
+            rule_of = lambda x, y: bhk_rule(x, y, layer_masks, part_masks)       # noqa: E731
+            masks = {'layerRowA': '0x%016X' % layer_masks[a['layer']], 'partRowA': '0x%08X' % part_masks[a['part']],
+                     'layerRowB': '0x%016X' % layer_masks[b['layer']], 'partRowB': '0x%08X' % part_masks[b['part']]}
             engine_fn, engine_name = COLLIDE_RULE, 'bhkCollisionFilter pair rule 0x00C84740'
         elif cls == 'hkpGroupFilter':
             raw = self.live.reads([(flt + 0x34, 32 * 4)])[0]
             group_masks = list(struct.unpack('<32I', raw)) if raw else [0] * 32
-            result, rule, why = group_filter_rule(info_a, info_b, group_masks)
+            rule_of = lambda x, y: group_filter_rule(x, y, group_masks)            # noqa: E731
             engine_fn, engine_name = GROUP_FILTER_RULE, 'hkpGroupFilter::ShouldCollide 0x00E48830'
         else:
-            engine_fn, engine_name = None, None
+            rule_of = engine_fn = engine_name = None
+        # The rule is not symmetric (layer 40 as A only; the tables read row A, bit B) and Havok picks the order by
+        # its broad phase pair, not by the caller: both orders are evaluated (review I2).
+        orders = []
+        for name, (x, y) in (('ab', (info_a, info_b)), ('ba', (info_b, info_a))):
+            if rule_of is None:
+                orders.append({'order': name, 'collide': None, 'rule': None, 'why': None, 'engine': None})
+                continue
+            res, step, because = rule_of(x, y)
+            orders.append({'order': name, 'collide': res, 'rule': step, 'why': because, 'engine': None})
+        if rule_of is None:
+            result = rule = None
             why = ('the world\'s filter is %s, not a filter whose rule is known (bhkCollisionFilter or '
                    'hkpGroupFilter)' % (cls or 'missing'))
-        engine = None
-        check = 'not run: pass allow_unproven=true for one guarded call of the rule (it has no proven name)'
+        elif orders[0]['collide'] == orders[1]['collide']:
+            result, rule = orders[0]['collide'], orders[0]['rule']
+            why = orders[0]['why'] + ('' if orders[1]['rule'] == rule else
+                                      '; the other order decides it at step %s' % orders[1]['rule'])
+        else:
+            result, rule = None, 'order_dependent'
+            why = ('the two orders differ (A, B: %s at %s; B, A: %s at %s), and Havok chooses the order by its broad '
+                   'phase pair' % (orders[0]['collide'], orders[0]['rule'], orders[1]['collide'], orders[1]['rule']))
+        check = 'not run: pass allow_unproven=true (needs engine_control full) for a guarded call of the rule in ' \
+                'both orders (it has no proven name)'
         if engine_fn and allow_unproven:
-            engine = self._engine_rule(engine_fn, flt, info_a, info_b)
-            check = 'agrees' if engine == result else 'DIFFERS: the re-implemented rule is wrong for these infos'
+            for o, (x, y) in zip(orders, ((info_a, info_b), (info_b, info_a))):
+                o['engine'] = self._engine_rule(engine_fn, flt, x, y)
+            check = 'agrees' if all(o['engine'] == o['collide'] for o in orders) else \
+                'DIFFERS: the re-implemented rule is wrong for these infos'
         elif engine_fn is None:
             check = 'not run: no known rule'
         for side in sides:
             side.pop('_world')
-        text = ('%s and %s %s' % (a['ref'], b['ref'], 'collide' if result else 'do not collide')
-                if result is not None else 'Unknown whether %s and %s collide' % (a['ref'], b['ref']))
+        if result is not None:
+            text = '%s and %s %s' % (a['ref'], b['ref'], 'collide' if result else 'do not collide')
+        elif rule == 'order_dependent':
+            text = 'Whether %s and %s collide depends on the order Havok pairs them' % (a['ref'], b['ref'])
+        else:
+            text = 'Unknown whether %s and %s collide' % (a['ref'], b['ref'])
         if result is not None and not same_world:
             text += ' by the filter, but they are in different Havok worlds, so they never touch'
         return verdict('%s (%s)' % (text, rule) if rule else text,
-                       'The %s rule on both bodies\' filter infos (hkpRigidBody +0x2C): %s.' % (
+                       'The %s rule on both bodies\' root filter infos (hkpRigidBody +0x2C), in both orders: %s. '
+                       'A compound shape\'s children may carry their own infos, which this does not read.' % (
                            engine_name or 'filter', why),
-                       collide=result, rule=rule, a=a, b=b, sameWorld=same_world, filter='0x%08X' % flt if flt else None,
-                       filterClass=cls, engine=engine, engineCheck=check, **masks)
+                       collide=result, rule=rule, orderDependent=rule == 'order_dependent', orders=orders, a=a, b=b,
+                       sameWorld=same_world, filter='0x%08X' % flt if flt else None, filterClass=cls,
+                       engineCheck=check, **masks)
 
     def _engine_rule(self, function, flt, info_a, info_b):
         args = [{'type': 'uint', 'value': info_a}, {'type': 'uint', 'value': info_b}]
@@ -288,10 +315,13 @@ class HavokTools:
             raise ConvError('BAD_ARGUMENTS', 'water needs position [x, y, z] or ref. Next: pass ref="player" or '
                                              'a position.')
         out = {}
+        if ref is not None:         # missing values are null, not absent (review M2)
+            out.update(underwaterCount=None, refWaterHeight=None, swimming=None)
+        out.update(cell=None, cellHasWater=None, cellWater=None)
         cell = 0
         if position is not None:
             if len(position) != 3 or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in position):
-                raise ConvError('BAD_ARGUMENTS', 'position is [x, y, z] (numbers).')
+                raise ConvError('BAD_ARGUMENTS', 'position is [x, y, z] (numbers). Next: pass three numbers.')
             point = [float(v) for v in position]
         if ref is not None:
             r = resolve_ref(self.live, ref)
@@ -313,7 +343,11 @@ class HavokTools:
                 out['cameraUnderwater'] = bool((self.live.reads([(PLAYER_UNDERWATER, 1)])[0] or b'\0')[0])
         # the reference's own position (+0x30) when no point is given: no heap block for a read
         pos_ptr = (r['ptr'] + 0x30) if position is None else self.live.scratch(struct.pack('<3f', *point))
-        call = self.live.engine_call('0x%08X' % GET_WATER_HEIGHT, '0x%08X' % TES_SINGLETON,
+        tes = self._u32(G_TES)          # g_TES is a pointer to the TES object (review C1)
+        if not tes:
+            raise ConvError('NOT_READY', 'The TES object (*0x011DEA10) does not exist yet. Next: load a save or a '
+                                         'cell, call fnv_status, then call again.')
+        call = self.live.engine_call('0x%08X' % GET_WATER_HEIGHT, '0x%08X' % tes,
                                      [{'type': 'int', 'value': pos_ptr}, {'type': 'int', 'value': cell}], 'float',
                                      'thiscall', True)
         height = call.get('result')

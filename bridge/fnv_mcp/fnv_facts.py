@@ -130,7 +130,8 @@ FACTS.update({
         'from its disassembly', 'live': 'pending',
         'evidence': "bhkCollisionFilter pair rule, cdecl (infoA, infoB) -> byte; reached from the filter's "
                     'collidable-pair slot 0x00C84880 (slot 1 of vtable 0x010C3C0C, the +0x8 sub-object of '
-                    'bhkCollisionFilter 0x010C3C18). Called only behind allow_unproven, guarded.'},
+                    'bhkCollisionFilter 0x010C3C18). Not symmetric: evaluated in both orders. Called only behind '
+                    'allow_unproven (an act call: engine_control full), guarded.'},
     'physics.group_filter_rule': {
         'address': 0x00E48830, 'proof': 'decomp name only (hkpGroupFilter::ShouldCollide, '
         'havok/physics/collide/filter/group/hkpgroupfilter.cpp)', 'live': 'pending',
@@ -162,7 +163,7 @@ FACTS.update({
     'physics.island.entities': {'offset': 0x48, 'proof': 'JIP havok.h hkpSimulationIsland rigidBodies (no reflection '
                                 'entry)', 'live': 'pending', 'evidence': 'hkArray of entities'},
     'physics.GetWaterHeight': {'address': 0x0045CBC0, 'proof': 'proven TES::GetWaterHeight', 'live': 'pending',
-                               'evidence': 'thiscall on g_TES 0x011DEA10 (NiPoint3*, cell or 0), ret 8, float; '
+                               'evidence': 'thiscall on *g_TES (the TES* held at 0x011DEA10) with (NiPoint3*, cell or 0), ret 8, float; '
                                            '-FLT_MAX (0x01015F5C) means no water'},
     'physics.cell.hasWater': {'offset': 0x24, 'proof': 'proven TESObjectCELL::HasWater 0x004518E0 (mask 2)',
                               'live': 'pending', 'evidence': 'cell extra list at +0x28 (GetbhkWorld); water form: '
