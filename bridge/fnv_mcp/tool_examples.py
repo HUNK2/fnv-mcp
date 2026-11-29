@@ -379,7 +379,8 @@ ACTIONS = {
         'refcount': "Who increments and decrements an object's reference count."},
     'fnv_menu': {
         'state': 'Interface mode, the menu stack, visible menus and an open message box.',
-        'tiles': "A menu's live tile tree with trait values."},
+        'tiles': "A menu's live tile tree with trait values.",
+        'bindings': "What drives a tile's traits, what reads them, and running fades."},
     'fnv_name_oracle': {
         'run': "Compare a function's results with values the game already knows on the same objects.",
         'purity': 'Check that a function writes nothing but its own stack.',
@@ -489,11 +490,18 @@ ACTIONS = {
         'show': 'One record decoded, every version in load order and what each override changed.',
         'find': 'Records in every active plugin by EditorID, name or form id.',
         'users': 'Everything that references a record.'},
+    'fnv_visibility': {
+        'check': 'Why a reference does not draw: the first cause found.',
+        'fade': 'Its fade distances and fade state against the engine rule.',
+        'draw': 'Per frame for some frames: reached by the culler, drawn by the renderer.'},
     'fnv_render': {
         'toggle': "A console render toggle (wireframe, collision, sky...); run it again to undo.",
         'imagespace': 'Apply or remove an image-space modifier.',
         'shaders': 'Reload the shaders.',
-        'lights': 'The scene lights, nearest first.'},
+        'lights': 'The scene lights, nearest first.',
+        'sky': 'Current and previous weather, the blend, the climate and region weather lists.',
+        'imagespace_state': 'Live image-space modifiers with strength, and the active image-space effects.',
+        'lighting': 'Shadow casters, the lights on a reference, fog, and the light value at it.'},
     'fnv_replay': {
         'record': 'Save the game as the start, seed the random numbers and record input frame by frame.',
         'stop': 'Write the replay.',

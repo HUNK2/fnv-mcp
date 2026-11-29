@@ -98,6 +98,7 @@ MUTATING_CASES = {
     ('fnv_perk_entries', 'start'): {'action': 'start'},
     ('fnv_perk_entries', 'stop'): {'action': 'stop'},
     ('fnv_perk_entries', 'evaluate'): {'action': 'evaluate', 'entry_point': 9, 'value': 100},
+    ('fnv_visibility', 'draw'): {'action': 'draw', 'ref': 'player'},   # task 5: filtered draw hooks
     # hooks the detection formula and calls CalculateDetectionLevel for the call (round 4 Y3)
     ('fnv_detection', 'recompute'): {'observer': 'player', 'recompute': True},
     # tool build task 6: observe-only hooks until mode=stop
