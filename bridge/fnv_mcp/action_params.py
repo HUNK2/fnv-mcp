@@ -202,6 +202,7 @@ ACTION_PARAMS = {
         'challenges': {'name', 'limit'},
         'stats': {'name', 'limit'},
     }},
+    # fnv_pathing: task 1 read actions (navmesh .. obstacles) and task 2 act actions (goto .. queue)
     'fnv_pathing': {'actions': {
         'actor': {'actor'},
         # ---- task 1 (nt-path-read) ----
@@ -211,6 +212,17 @@ ACTION_PARAMS = {
         'virtual': {'actor'},
         'obstacles': {'ref', 'allow_unproven', 'limit', 'offset'},
         # ---- end task 1 ----
+        # ---- task 2 (nt-path-act) ----
+        'goto': {'actor', 'to', 'position', 'radius'},
+        'record': {'actor', 'seconds', 'limit', 'offset', 'allow_unproven'},
+        'record_start': {'actor', 'allow_unproven'},
+        'record_read': {'limit', 'offset'},
+        'record_stop': {'limit', 'offset'},
+        'route': {'to'},
+        'compare': {'actor', 'to', 'position', 'radius', 'seconds', 'expected', 'tolerance', 'limit',
+                    'allow_unproven'},
+        'queue': {'seconds', 'limit', 'allow_unproven'},
+        # ---- end task 2 ----
     }},
 }
 

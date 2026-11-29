@@ -441,3 +441,59 @@ PATHING_FACTS = {
 }
 FACTS.update(PATHING_FACTS)
 # ---- end task 1 ----
+# fnv_pathing act actions (task 2, fnv_pathact.py): every function, offset and layout goto, record, route, compare and
+# queue rely on. proof: fnvsym proofs/verified.csv status at the address ('decomp-name-only' = not in the CSV).
+# live: 'pending' until the live check (docs/history/livecheck-nt-path-act.md) runs it in game.
+PATH_ACT_FACTS = {
+    'Actor::SetPathfindingGoal(pos)': {'address': 0x008B3690, 'proof': 'proven', 'live': 'pending', 'use': 'goto call',
+                                       'evidence': 'thiscall (const NiPoint3*, cell, world, float radius, avoid), ret 0x14; '
+                                                   'forwards to mover+0x190 0x009DBA50 and returns its al (disasm)'},
+    'Actor::SetPathfindingGoal(ref)': {'address': 0x008B36F0, 'proof': 'proven', 'live': 'pending', 'use': 'goto call',
+                                       'evidence': 'thiscall (TESObjectREFR*, float radius, avoid), ret 0xC; forwards to '
+                                                   '0x009DBB10, which takes the ref cell/world and calls 0x009DBA50'},
+    'ActorMover::SetGoal': {'address': 0x009DBA50, 'proof': 'proven', 'live': 'pending', 'use': 'record hook',
+                            'evidence': 'thiscall (pos*, cell, world, float radius, avoid); returns bool (request queued)'},
+    'ActorMover::SetGoalAndAngle': {'address': 0x009DBB60, 'proof': 'proven', 'live': 'pending', 'use': 'record hook',
+                                    'evidence': 'thiscall (pos*, cell, world, float angle, float radius, avoid)'},
+    'PathBuilder::BuildDetailedPath': {'address': 0x006CA0E0, 'proof': 'proven', 'live': 'pending',
+                                       'use': 'record/queue hook',
+                                       'evidence': 'thiscall (Actor*, unsigned segment), ret 8, returns bool; may run on '
+                                                   'the pathing task thread (guess)'},
+    'Pathing::BuildPath': {'address': 0x006D0900, 'proof': 'decomp-name-only', 'live': 'pending',
+                           'use': 'record hook, allow_unproven only',
+                           'evidence': 'pathfind.cpp: cdecl (PathingRequest*, PathingSolution*), dispatch on request type'},
+    'ActorMover::HandlePathResult': {'address': 0x009DC5E0, 'proof': 'decomp-name-only', 'live': 'pending',
+                                     'use': 'record hook, allow_unproven only',
+                                     'evidence': 'actormover.cpp: thiscall (int code): 1-4 fail, 5-6 success'},
+    'Cmd_CalcLowPathToPoint_Execute': {'address': 0x005C25F0, 'proof': 'proven', 'live': 'pending',
+                                       'use': 'route (console CalcLowPathToPoint 0 0 0 on the goal ref)',
+                                       'evidence': 'command record 0x0118EF48: 3 integer params (ignore locks, allow '
+                                                   'disabled doors, ignore min use); prints through PrintToConsole '
+                                                   '0x00703C00 (proven); adds a temp debug line (TES::AddTempNode). '
+                                                   'Its last-segment break line "... from Door %s (0x%08x) to Goal" '
+                                                   'has no arguments: formatted by the game it reads a stack word as '
+                                                   'char* and can fault (review I1), so route never lets the game '
+                                                   'format: see PrintToConsole (route skip hook)'},
+    'PrintToConsole (route skip hook)': {'address': 0x00703C00, 'proof': 'proven', 'live': 'pending',
+                                         'use': 'route: hooked with action skip while the command runs; format '
+                                                'pointer and 7 argument words recorded, 24 bytes of arg 3 snapshot '
+                                                '(the door flags stack buffer); formatted in the bridge',
+                                         'evidence': 'cdecl varargs (caller pops: skip pops 0); callers kept by '
+                                                     'return address inside 0x005C25F0..0x005C341F (the command '
+                                                     'body, its ret at 0x005C341F, disasm)'},
+    'BuildPathWithDoors': {'address': 0x006D4F70, 'proof': 'decomp-name-only', 'live': 'pending',
+                           'use': 'called by the route command only, never by the tool'},
+    'Actor.mover': {'offset': 0x190, 'proof': 'decomp', 'live': 'checked (fnv_pathing actor)'},
+    'ActorMover.actor': {'offset': 0x28, 'proof': 'decomp', 'live': 'pending',
+                         'evidence': '0x009DBA50 pushes [mover+0x28] as SetupPathingRequest actor (disasm)'},
+    'TESObjectREFR.position': {'offset': 0x30, 'proof': 'decomp', 'live': 'checked (fnv_place)'},
+    'TESObjectREFR.parentCell': {'offset': 0x40, 'proof': 'decomp', 'live': 'pending',
+                                 'evidence': 'getter 0x008D6F30 reads [this+0x40]'},
+    'TESObjectCELL.interiorFlag': {'offset': 0x24, 'proof': 'decomp', 'live': 'pending',
+                                   'evidence': 'IsInterior 0x00425FD0: byte [this+0x24] & 1'},
+    'TESObjectCELL.worldSpace': {'offset': 0xC0, 'proof': 'decomp', 'live': 'pending',
+                                 'evidence': '0x0054DDD0 reads [this+0xC0] for an exterior cell'},
+    'PathingRequest snapshot': {'offset': 0x10, 'proof': 'decomp', 'live': 'pending',
+                                'evidence': 'origin position +0x10, destination position +0x38 (PathingLocation +4 at '
+                                            '+0x0C / +0x34, as fnv_pathing actor reads them)'},
+}

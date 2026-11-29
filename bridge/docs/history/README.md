@@ -14,3 +14,7 @@ plan and wave names, bug tags, and tool names that were later merged (the old na
 | [loose-ends-2026-11-11.md](loose-ends-2026-11-11.md) | Loose ends of the first four waves, 2026-11-11 |
 | [live-checks-2026-11-12.md](live-checks-2026-11-12.md) | Live checks of the leftovers, 2026-11-12 |
 | [livecheck-nt-physics.md](livecheck-nt-physics.md) | Live-check list for the fnv_physics collide, world, water and ragdoll actions (branch nt-physics, 2026-11-30); not yet run |
+| [livecheck-nt-path-act.md](livecheck-nt-path-act.md) | Live-check list for the fnv_pathing goto, record, route, compare and queue actions (branch nt-path-act, 2026-11-30) |
+| [livecheck-nt-gameplay.md](livecheck-nt-gameplay.md) | Live-check list for the fnv_effects, fnv_systems, fnv_reaction, fnv_combat, fnv_actor_ai and fnv_vats_odds gameplay actions (branch nt-gameplay, 2026-11-30); not yet run |
+| [livecheck-nt-render.md](livecheck-nt-render.md) | Live-check list for fnv_render sky, imagespace_state and lighting, fnv_visibility fade and draw, fnv_menu bindings (branch nt-render, 2026-11-30); not yet run |
+| [livecheck-nt-path-read.md](livecheck-nt-path-read.md) | Live-check list for fnv_pathing navmesh, scan, door, virtual and obstacles, the actor reasons, the pathing render toggles and the warnings preset (branch nt-path-read, 2026-11-30); not yet run |

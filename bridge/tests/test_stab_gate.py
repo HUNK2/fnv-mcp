@@ -104,6 +104,15 @@ MUTATING_CASES = {
     # tool build task 6: observe-only hooks until mode=stop
     ('fnv_effects', 'log'): {'action': 'log', 'mode': 'start'},
     ('fnv_combat', 'plan'): {'action': 'plan', 'mode': 'start'},
+    # fnv_pathing act block (task 2): an engine call, hooks, a console command
+    ('fnv_pathing', 'goto'): {'action': 'goto', 'actor': 'player', 'position': [0, 0, 0]},
+    ('fnv_pathing', 'record'): {'action': 'record'},
+    ('fnv_pathing', 'record_start'): {'action': 'record_start'},
+    ('fnv_pathing', 'record_read'): {'action': 'record_read'},
+    ('fnv_pathing', 'record_stop'): {'action': 'record_stop'},
+    ('fnv_pathing', 'route'): {'action': 'route', 'to': 'player'},
+    ('fnv_pathing', 'compare'): {'action': 'compare', 'actor': 'player', 'position': [0, 0, 0]},
+    ('fnv_pathing', 'queue'): {'action': 'queue'},
 }
 READ_CASES = {
     'fnv_probe': {'action': 'status'},
@@ -129,6 +138,7 @@ READ_CASES = {
     'fnv_detection': {'observer': 'player'},                               # stored records only (Y3)
     'fnv_effects': {'ref': 'player'},
     'fnv_combat': {'action': 'threat'},
+    'fnv_pathing': {'action': 'actor', 'actor': 'player'},
 }
 
 # Release plan Task 1.2 (audit B2): calls that put agent-chosen code or files into the game or its mod profile need

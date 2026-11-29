@@ -421,7 +421,7 @@ ACTIONS = {
         'marker': 'Place a visible marker object at a position or reference.',
         'clear': 'Remove the texts and markers this tool made.'},
     'fnv_pathing': {
-        'actor': "An actor's path and why it fails.",
+        'actor': "One actor's path: mover state, request, points, handler, reasons it fails.",
         # ---- task 1 (nt-path-read) ----
         'navmesh': 'The navmesh triangle under a point or ref, or the navmeshes of a cell.',
         'scan': 'Stuck actors nearby and pairs blocking each other.',
@@ -429,6 +429,16 @@ ACTIONS = {
         'virtual': 'Will an unloaded actor walk or teleport.',
         'obstacles': 'Placed objects cutting the navmesh.',
         # ---- end task 1 ----
+        # ---- task 2 (nt-path-act) ----
+        'goto': 'Make an NPC walk to a reference or point with the engine SetPathfindingGoal.',
+        'record': 'Every path goal and build for a few seconds: who, where, how long, failed or not.',
+        'record_start': 'Start recording path goals and builds; the hooks stay until record_stop.',
+        'record_read': 'The goals and builds recorded since the last read.',
+        'record_stop': 'Remove the recording hooks and return what was not read yet.',
+        'route': 'The door chain from the player to a reference and the segment that breaks.',
+        'compare': 'Send an NPC, sample where it walks and compare with the expected path.',
+        'queue': 'A histogram of path build times (why NPCs wait before they move).',
+        # ---- end task 2 ----
     },
     'fnv_perk_entries': {
         'start': 'Hook the perk entry-point dispatcher, for all entry points or one.',
