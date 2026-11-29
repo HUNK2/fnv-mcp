@@ -32,18 +32,33 @@ def triangles(f):
 
     def world(i):
         if i not in cache:
-            cache[i] = (world(parent[i]) if i in parent else np.eye(4)) @ _local(f.blocks[i])
+            chain, k = [], i
+            while k in parent and k not in cache:       # up to a known node or the root, without recursion
+                if k in chain:
+                    raise AssetMakeError('the node tree has a cycle')
+                chain.append(k)
+                k = parent[k]
+            base = cache[k] if k in cache else np.eye(4) @ _local(f.blocks[k])
+            if k not in cache:
+                cache[k] = base
+            for k in reversed(chain):
+                base = base @ _local(f.blocks[k])
+                cache[k] = base
         return cache[i]
 
     tris, shapes = [], 0
     for i, b in enumerate(f.blocks):
         if b.type != 'NiTriShape' or b.fields is None or b['Data'] < 0:
             continue
+        if b['Data'] >= len(f.blocks):
+            raise AssetMakeError('block %d (NiTriShape) points at block %d, which does not exist' % (i, b['Data']))
         d = f.blocks[b['Data']]
         if d.fields is None or not d.fields.get('Triangles'):
             continue
         v = np.array(d['Vertices'], np.float64)
         t = np.array([tuple(x) for x in d['Triangles']], np.int64)
+        if len(v) == 0 or t.min() < 0 or t.max() >= len(v):
+            raise AssetMakeError('block %d: a triangle uses a vertex that does not exist (%d vertices)' % (b['Data'], len(v)))
         m = world(i)
         tris.append((v @ m[:3, :3].T + m[:3, 3])[t])
         shapes += 1
@@ -56,10 +71,17 @@ def preview(path, out, data=None):
         f = nif.read(data if data is not None else Path(path).read_bytes())
     except nif.NifError as exc:
         raise AssetMakeError('%s is not a NIF this reads: %s' % (Path(path).name, exc)) from exc
-    allt, shapes = triangles(f)
+    try:
+        allt, shapes = triangles(f)
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        if isinstance(exc, AssetMakeError):
+            raise
+        raise AssetMakeError('%s has shapes this cannot read: %s' % (Path(path).name, exc)) from exc
     if not len(allt):
         raise AssetMakeError('%s has no triangle shapes to draw (NiTriStrips and skinned parts are not drawn)'
                              % Path(path).name)
+    if not np.isfinite(allt).all():
+        raise AssetMakeError('%s has a vertex that is not a number (NaN or infinite)' % Path(path).name)
     pts = allt.reshape(-1, 3)
     lo, hi = pts.min(axis=0), pts.max(axis=0)
     img = Image.new('RGB', (SIZE * 2, SIZE + 24), (40, 40, 48))

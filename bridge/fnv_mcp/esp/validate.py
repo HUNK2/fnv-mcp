@@ -21,7 +21,7 @@ def validate(data, index=None, assets=None, masters_expected=None):
         return {'ok': False, 'errors': ['structure: %s' % e], 'warnings': [], 'checked': checked}
 
     masters = [codec.cstring(s.data) for s in plugin.header.subrecords if s.tag == 'MAST']
-    if masters_expected is not None and masters != list(masters_expected):
+    if masters_expected is not None and [m.lower() for m in masters] != [m.lower() for m in masters_expected]:
         errors.append('header: masters %s, expected %s' % (masters, masters_expected))
     self_byte = len(masters)
     hedr = plugin.header.get('HEDR')
@@ -58,8 +58,8 @@ def validate(data, index=None, assets=None, masters_expected=None):
                                   % (cell.editor_id, cell.form_id, where, block, sub))
         elif group.group_type == 7:
             label = struct.unpack('<I', group.label)[0]
-            siblings = parent.children if parent else []
-            index_in = siblings.index(group)
+            siblings = parent.children if parent else plugin.groups
+            index_in = next(i for i, s in enumerate(siblings) if s is group)
             prev = siblings[index_in - 1] if index_in else None
             if not isinstance(prev, codec.Record) or prev.type != 'DIAL' or prev.form_id != label:
                 errors.append('%s does not follow its topic DIAL %08X' % (where, label))
@@ -69,8 +69,8 @@ def validate(data, index=None, assets=None, masters_expected=None):
         elif group.group_type in (6, 8, 9):
             label = struct.unpack('<I', group.label)[0]
             if group.group_type == 6:
-                siblings = parent.children if parent else []
-                index_in = siblings.index(group)
+                siblings = parent.children if parent else plugin.groups
+                index_in = next(i for i, s in enumerate(siblings) if s is group)
                 prev = siblings[index_in - 1] if index_in else None
                 if not isinstance(prev, codec.Record) or prev.type != 'CELL' or prev.form_id != label:
                     errors.append('%s does not follow its CELL %08X' % (where, label))
@@ -103,18 +103,22 @@ def validate(data, index=None, assets=None, masters_expected=None):
         errors.append('header: next object ID %06X not above highest local ID %06X' % (next_id, max_local))
 
     by_form = {}
+    indexed_masters = {m.lower() for m in index.masters} if index is not None else set()
     if index is not None:
         for hits in index.entries.values():
             for pos, rtype, form, _full, model, edid in hits:
-                by_form[(index.masters[pos], form & 0xFFFFFF)] = (rtype, edid, model)
+                by_form[(index.masters[pos].lower(), form & 0xFFFFFF)] = (rtype, edid, model)
     from .records import ACTOR_PLACEMENT
     for rec in own.values():
         if rec.type not in ('REFR', 'ACHR', 'ACRE'):
             continue
         checked['references'] += 1
-        base = struct.unpack('<I', rec.get('NAME'))[0] if rec.get('NAME') else None
+        name = rec.get('NAME')
+        base = struct.unpack('<I', name)[0] if name and len(name) == 4 else None
         where = '%s %08X' % (rec.type, rec.form_id)
-        if base is None:
+        if name and len(name) != 4:
+            errors.append('%s NAME must be 4 bytes' % where)
+        elif base is None:
             errors.append('%s has no base (NAME)' % where)
         elif base >> 24 == self_byte:
             if base not in own:
@@ -126,12 +130,12 @@ def validate(data, index=None, assets=None, masters_expected=None):
                               % (where, own[base].type, ACTOR_PLACEMENT.get(own[base].type, 'REFR')))
         elif base >> 24 < self_byte:
             master = masters[base >> 24]
-            if index is None or master not in index.masters:
+            if index is None or master.lower() not in indexed_masters:
                 warnings.append('%s base %08X in %s not checked (no index)' % (where, base, master))
-            elif (master, base & 0xFFFFFF) not in by_form:
+            elif (master.lower(), base & 0xFFFFFF) not in by_form:
                 errors.append('%s base %08X not found in %s index' % (where, base, master))
             else:
-                base_type = by_form[(master, base & 0xFFFFFF)][0]
+                base_type = by_form[(master.lower(), base & 0xFFFFFF)][0]
                 wanted = ACTOR_PLACEMENT.get(base_type, 'REFR')
                 if wanted != rec.type:
                     errors.append('%s places a %s; that must be a %s record' % (where, base_type, wanted))

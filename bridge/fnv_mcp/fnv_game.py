@@ -1321,14 +1321,16 @@ class Game:
         target = layout.data_dir / source.name
         stamp = time.strftime('%Y%m%d-%H%M%S')
         backup = None
-        if target.exists():
-            if target.read_bytes() == source.read_bytes():
-                return {'installed': True, 'unchanged': True, 'target': str(target), 'install': 'direct'}
+        # The same bytes are not copied again, but the plugin is still listed in plugins.txt: one taken out of the
+        # list since would otherwise stay off while this reports it installed.
+        unchanged = target.exists() and target.read_bytes() == source.read_bytes()
+        if target.exists() and not unchanged:
             backup = self.state / 'install-backups' / ('%d-%s' % (time.time(), source.name))
             backup.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(target, backup)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+        if not unchanged:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
         lists_backup = self.state / 'plugin-lists-backups' / stamp
         added = []
         from .fnv_state import locked
@@ -1343,7 +1345,7 @@ class Game:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 atomic_write(path, '\n'.join(lines) + '\n')
                 added.append(str(path))
-        return {'installed': True, 'unchanged': False, 'target': str(target), 'install': 'direct',
+        return {'installed': True, 'unchanged': unchanged, 'target': str(target), 'install': 'direct',
                 'backup': str(backup) if backup else None, 'addedTo': added, 'listsBackup': str(lists_backup)}
 
     def logs(self, sources=None, since='last', max_lines=200):

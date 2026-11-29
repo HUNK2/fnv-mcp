@@ -62,6 +62,7 @@ class Record:
     _subrecords: list = None          # decoded subrecords, or None while still compressed
     _compressed: bytes = None         # original compressed payload, kept for exact round-trip
     warnings: list = None             # read problems the record survived (a wrong zlib checksum; P2)
+    _snapshot: list = field(default=None, repr=False, compare=False)   # (tag, data) of the decoded subrecords, to see in-place edits
 
     @property
     def compressed(self):
@@ -70,8 +71,12 @@ class Record:
     @property
     def subrecords(self):
         if self._subrecords is None:
+            if self._compressed is None:
+                self._subrecords = []     # a newly built record with nothing in it yet
+                return self._subrecords
             found = []
             self._subrecords = parse_subrecords(decompress(self._compressed, found), 0)
+            self._snapshot = [(s.tag, s.data, s.xxxx) for s in self._subrecords]
             if found:
                 self.warnings = (self.warnings or []) + found
         return self._subrecords
@@ -80,6 +85,7 @@ class Record:
     def subrecords(self, value):
         self._subrecords = list(value)
         self._compressed = None       # re-encoded on write
+        self._snapshot = None
 
     def get(self, tag, default=None):
         for sub in self.subrecords:
@@ -286,6 +292,7 @@ def _parse_record(data, pos, end, lazy):
         if not lazy:
             found = []
             rec._subrecords = parse_subrecords(decompress(body, found), body_start)
+            rec._snapshot = [(s.tag, s.data, s.xxxx) for s in rec._subrecords]
             rec.warnings = found or None
     else:
         rec._subrecords = parse_subrecords(body, body_start)
@@ -375,7 +382,12 @@ def encode_subrecords(subs):
 
 def encode_record(rec):
     if rec.compressed:
-        body = rec._compressed if rec._compressed is not None else compress(encode_subrecords(rec._subrecords))
+        body = rec._compressed
+        if body is not None and rec._subrecords is not None and rec._snapshot is not None \
+                and [(s.tag, s.data, s.xxxx) for s in rec._subrecords] != rec._snapshot:
+            body = None     # the decoded subrecords were edited in place: the stored payload is stale
+        if body is None:
+            body = compress(encode_subrecords(rec._subrecords if rec._subrecords is not None else []))
     else:
         body = encode_subrecords(rec.subrecords)
     tag = rec.type.encode('ascii')

@@ -192,6 +192,13 @@ def new_file():
 
 
 def read(data, strict=False):
+    try:
+        return _read(data, strict)
+    except (struct.error, IndexError, UnicodeDecodeError) as exc:
+        raise NifError('damaged or truncated file (%s)' % exc) from exc
+
+
+def _read(data, strict=False):
     """Parse a NIF/KF. Unknown block types are kept raw, or raise NifError when strict."""
     nl = data.find(b'\n')
     if nl < 0 or not data.startswith(b'Gamebryo File Format'):
@@ -203,6 +210,8 @@ def read(data, strict=False):
     p += 13
     if version != VERSION:
         raise NifError('version %08X: only 20.2.0.7 is supported' % version)
+    if endian != 1:
+        raise NifError('big-endian NIF (endian byte %d) is not read: only little endian' % endian)
     f.user_version = uv
     f.bs_version = struct.unpack_from('<I', data, p)[0]
     p += 4

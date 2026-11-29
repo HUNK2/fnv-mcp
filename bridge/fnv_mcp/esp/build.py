@@ -482,7 +482,10 @@ def adopt_existing(formids, spec, plugin_bytes):
     spec = check_spec(spec)
     plugin = codec.parse(plugin_bytes)
     by_edid, refs_by_cell, cell_of = {}, {}, {}
+    own_byte = sum(1 for s in plugin.header.subrecords if s.tag == 'MAST')
     for rec, path in plugin.records():
+        if rec.form_id >> 24 != own_byte:
+            continue            # a record of a master (an override): its low FormID is not this plugin's to adopt
         if rec.editor_id:
             by_edid[rec.editor_id.lower()] = rec
         if rec.type in ('REFR', 'ACHR', 'ACRE'):
@@ -500,7 +503,7 @@ def adopt_existing(formids, spec, plugin_bytes):
         cell_id = cell_of.get(cell_form)
         if cell_id is None:
             continue
-        objects = spec['cells'].get(cell_id, {}).get('objects', [])
+        objects = spec.get('cells', {}).get(cell_id, {}).get('objects', [])
         for i, (obj, rec) in enumerate(zip(objects, sorted(refs, key=lambda r: r.form_id))):
             key = ref_key(cell_id, i, obj)
             formids.seed(key, rec.form_id & 0xFFFFFF)

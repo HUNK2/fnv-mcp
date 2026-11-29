@@ -177,7 +177,8 @@ def from_glb(src, options):
             keys = [(t, (v[3],) + tuple(amap @ v[:3])) for t, v in zip(times, vals)]   # xyzw -> w, then axes
         else:
             keys = [(t, float(np.mean(v))) for t, v in zip(times, vals)]
-        nodes.setdefault(name, {})[path] = keys
+        if keys:
+            nodes.setdefault(name, {})[path] = keys
     if not nodes:
         raise AssetMakeError('animation %r keys no node transforms' % anim.get('name'))
     return anim.get('name') or Path(src).stem, nodes
@@ -201,18 +202,28 @@ def make(src, out, options=None, skeleton_bytes=None):
         raise AssetMakeError('an animation is made from a keys file (.json) or a glTF binary (.glb)')
     name = options.get('name') or name
     loop = bool(options.get('loop', loop))
-    priority = int(options.get('priority', priority))
+    try:
+        priority = int(options.get('priority', priority))
+    except (TypeError, ValueError):
+        raise AssetMakeError('options.priority is a number from 0 to 255') from None
     if not 0 <= priority <= 255:
         raise AssetMakeError('priority is 0 to 255')
-    for t, value in options.get('text_keys') or []:
-        text.append((_number(t, 'text key time'), str(value)))
+    for key in options.get('text_keys') or []:
+        if not isinstance(key, (list, tuple)) or len(key) != 2:
+            raise AssetMakeError('options.text_keys is a list of [time, "text"]')
+        text.append((_number(key[0], 'text key time'), str(key[1])))
     if options.get('skeleton') and skeleton_bytes is None:
-        skeleton_bytes = Path(options['skeleton']).read_bytes()
+        try:
+            skeleton_bytes = Path(options['skeleton']).read_bytes()
+        except (OSError, TypeError) as exc:
+            raise AssetMakeError('options.skeleton cannot be read: %s' % exc) from exc
     end = length if length is not None else max(t for chs in nodes.values() for keys in chs.values()
                                                 for t, _ in keys)
-    if end <= 0:
+    if not np.isfinite(end) or end <= 0:
         raise AssetMakeError('the animation is 0 seconds long; give "length"')
     end = f32(end)
+    if not 0 < end < float('inf'):     # a length too small or too large for a 32-bit float
+        raise AssetMakeError('the animation length does not fit a 32-bit float; give a "length" from 1e-30 to 1e30')
     f = nif.new_file()
     seq = f.add('NiControllerSequence', Name=name, **{'Cycle Type': 0 if loop else 2, 'Accum Root Name': accum})
     blocks = [_block(f, node, chs, end, priority) for node, chs in sorted(nodes.items())]
