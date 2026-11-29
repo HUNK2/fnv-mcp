@@ -119,3 +119,92 @@ SCRIPT_BLOCKS = (
     'ScriptEffectStart', 'ScriptEffectFinish', 'ScriptEffectUpdate', 'OnPackageChange', 'OnLoad', 'OnMagicEffectHit',
     'OnSell', 'OnTrigger', 'OnStartCombat', 'OnTriggerEnter', 'OnTriggerLeave', 'OnActorEquip', 'OnActorUnequip',
     'OnReset', 'OnOpen', 'OnClose', 'OnGrab', 'OnRelease', 'OnDestructionStageChange', 'OnFire', 'OnNPCActivate')
+
+
+# Tool build task 6 (gameplay AI, fnv_gameplay.py). Proof is the fnvsym verified.csv status of the address (proven,
+# probable, class proven, or decomp name only); layouts cite the decomp header or CommonLibNV (refs/commonlibnv). None
+# was checked in the running game when written: live 'pending' until docs/history/livecheck-nt-gameplay.md is run.
+# Functions with a decomp name only are hooked to observe or not used; nothing calls them.
+GAMEPLAY_FACTS = {
+    'MagicTarget::AddActiveEffect': {
+        'address': 0x00823210, 'proof': 'decomp name', 'use': 'hook (observe)', 'live': 'pending',
+        'evidence': 'decomp magictarget.cpp: refusal branches FULLY RESISTED, hostile, Invalid Target; thiscall '
+                    '(caster, item, effect) -> bool'},
+    'MagicTarget::StackActiveEffect': {
+        'address': 0x00824C00, 'proof': 'decomp name', 'use': 'hook (observe)', 'live': 'pending',
+        'evidence': 'decomp magictarget.cpp: thiscall (item, caster, effect) -> bool stacked'},
+    'ActiveEffect.layout': {
+        'offset': 0x00, 'proof': 'CommonLibNV', 'live': 'pending',
+        'evidence': 'ActiveEffect.h: spell +0x08, effect item +0x0C, magnitude +0x1C, duration +0x20, caster +0x28, '
+                    'spell type +0x2C, source +0x3C'},
+    'EffectSetting.flags': {
+        'offset': 0x58, 'proof': 'CommonLibNV', 'live': 'pending',
+        'evidence': 'EffectSetting.h data +0x58 (bit 0 hostile), resist actor value +0x68; EffectItem setting +0x14'},
+    'TESDataHandler.reputations': {
+        'offset': 0x90, 'proof': 'CommonLibNV', 'live': 'pending',
+        'evidence': 'TESDataHandler.h listReputations +0x90, listChallenges +0x98 (its quests +0x118 agree with '
+                    'fnv_agent)'},
+    'TESReputation.values': {
+        'offset': 0x40, 'proof': 'proven readers', 'live': 'pending',
+        'evidence': 'maximum +0x40, fame +0x44, infamy +0x48: GetPositiveRatio 0x00616A20 and GetNegativeRatio '
+                    '0x00616A40 (proven)'},
+    'TESReputation::GetReputationLevel': {
+        'address': 0x00616950, 'proof': 'proven', 'use': 'call', 'live': 'pending',
+        'evidence': 'thiscall (kind: 1 fame, 0 infamy) -> rank 0..3 (fnvsym review:community-42)'},
+    'TESChallenge.progress': {
+        'offset': 0x6C, 'proof': 'proven reader', 'live': 'pending',
+        'evidence': 'data +0x54 (type, threshold, flags, interval), progress +0x6C, flags +0x70 bit 2 completed '
+                    '(TESChallenge::GetCompleted 0x005A6150 proven)'},
+    'MiscStats.table': {
+        'address': 0x011C6D50, 'proof': 'decomp', 'live': 'pending',
+        'evidence': 'MiscStat*[43], value at +4 (AddMiscStat 0x004D5E10); names char*[43] at 0x01189280 '
+                    '(FindMiscStatIndex 0x004D5EB0, probable)'},
+    'ProcessLists.crimeLists': {
+        'address': 0x011E0E80 + 0x44, 'proof': 'proven walkers', 'live': 'pending',
+        'evidence': 'm_pkCrimeLists[5] (decomp static assert); GetCrimeIndex 0x00972740 and GetCrimeByIndex '
+                    '0x009727C0 proven'},
+    'Crime.layout': {
+        'offset': 0x00, 'proof': 'CommonLibNV + decomp', 'live': 'pending',
+        'evidence': 'Crime.h 0x3C: type +4, target +8, criminal +0x0C, reported +0x10, witnesses list +0x1C '
+                    '(Crime::IsActorInList 0x009EB9A0), guards responding +0x2C, enemy factions +0x38'},
+    'ProcessLists::FindCrime': {
+        'address': 0x00972570, 'proof': 'decomp name', 'use': 'none (not called)', 'live': 'pending',
+        'evidence': 'decomp processlists.cpp; fnv_reaction crimes walks the lists instead'},
+    'ExtraPlayerCrimeList.crimes': {
+        'offset': 0x0C, 'proof': 'proven', 'live': 'pending',
+        'evidence': 'extra type 0x35, list pointer +0x0C (ExtraDataList::GetPlayerCrimeList 0x0041CF00 proven)'},
+    'CombatPlanner::ExpandNode': {
+        'address': 0x009950C0, 'proof': 'class proven, decomp name', 'use': 'hook (observe)', 'live': 'pending',
+        'evidence': 'decomp combatplanner.cpp: thiscall (node, out) -> bool; node cost +0, user data +8; planner '
+                    'owner +0x2058'},
+    'CombatManager.pointer': {
+        'address': 0x011F1958, 'proof': 'decomp', 'live': 'pending',
+        'evidence': 'decomp combatstate.cpp DAT_011f1958 then +0x14 threat map; groups +0, threat map +0x14, cover '
+                    'map +0x18 (combatmanager_types_CombatManager.h)'},
+    'CombatThreat.layout': {
+        'offset': 0x00, 'proof': 'CommonLibNV', 'live': 'pending',
+        'evidence': 'CombatThreat.h: ref +0, radius +4, start +8, end +0x0C, damage +0x10; the map is a NiTMap'},
+    'CombatGroup.strategy': {
+        'offset': 0x28, 'proof': 'CommonLibNV', 'live': 'pending',
+        'evidence': 'CombatGroup.h strategy +0x28 (type +4: 0 fall back, 1 advance, 2 flank, 3 ambush), forced '
+                    '+0x2C, strengths +0xC0 and +0xC8'},
+    'FollowerBarks.queue': {
+        'address': 0x011E0098, 'proof': 'decomp', 'live': 'pending',
+        'evidence': 'decomp followerbarks.cpp UpdateBarks 0x008D5BC0 walks it; entry {speaker, type, two tick '
+                    'deadlines} (CommonLibNV)'},
+    'FollowerBarkEntry::Trigger': {
+        'address': 0x008D6050, 'proof': 'probable', 'use': 'call (allow_unproven, guarded)', 'live': 'pending',
+        'evidence': 'CommonLibNV Offsets.h Trigger 0x4D6050; fnvsym review:community-187'},
+    'PlayerCharacter.teammates': {
+        'offset': 0x5FC, 'proof': 'CommonLibNV', 'live': 'pending',
+        'evidence': 'PlayerCharacter.h pListOfTeammates +0x5FC, iTeammateCount +0xD68'},
+    'ProcessLists.levels': {
+        'address': 0x011E0E80, 'proof': 'decomp', 'live': 'pending (fnv_memory reads the same ranges)',
+        'evidence': 'object array base +0x08, head indices +0x14, tail indices +0x24 (processlists_ProcessArray.h), '
+                    'alive actor list +0x80'},
+    'VATS.singleton': {
+        'address': 0x011F2250, 'proof': 'proven user', 'live': 'pending',
+        'evidence': 'VATS::ClearCommandList 0x009CA410 (proven) runs on it; command list +0, mode +8 (decomp static '
+                    'asserts); VATS_COMMAND 0x28 (CommonLibNV)'},
+}
+FACTS.update(GAMEPLAY_FACTS)
