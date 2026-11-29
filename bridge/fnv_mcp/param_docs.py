@@ -279,7 +279,8 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
               'args': 'For action=call: the arguments, as numbers, floats, or form / reference names for pointers.',
               'this': 'For action=call: the object for a thiscall, as a reference name or spec.'},
  'fnv_cell_grid': {'action': 'grid (default), reset or stream.',
-                   'force': 'For reset: mark the cell to reset (full control).'},
+                   'force': 'For reset: mark the cell to reset (full control).',
+                   'limit': 'For stream: rows per page. Default 50.', 'offset': 'For stream: rows to skip.'},
  'fnv_form': {'action': "create makes an empty or cloned form; reload applies a rebuilt plugin's changed fields to "
                         "live forms; changes lists what this session made; bytes decodes a live form's record bytes; "
                         'delete removes a form made this session; pending: its change flags.',
@@ -292,7 +293,8 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                             'joined with dots.',
                    'as_type': "Write the field as this type instead of the layout's: u8, i8, u16, i16, u32, i32, f32, "
                               'f64, ptr or bool.'},
- 'fnv_form_live_diff': {'plugin': 'Instead of form: this plugin.'},
+ 'fnv_form_live_diff': {'plugin': 'Instead of form: every record of this plugin, worst first.',
+                        'limit': 'For plugin: rows per page. Default 50.', 'offset': 'For plugin: rows to skip.'},
  'fnv_formid_live': {'plugin': 'The plugin file name, such as MyMod.esp (5 to 100 characters).'},
  'fnv_func': {'action': "find (default) searches functions; code shows one function's decomp source; callers and "
                         'callees walk the call graph; strings finds functions whose code contains the query text.',
@@ -625,7 +627,7 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                    'forms': 'Keep only these form ids (hex, optional 0x, up to 8 digits). Omitted shows every changed '
                             'form.',
                    'limit': 'Maximum number of changed forms returned, 1 to 1000. Default 200.'},
- 'fnv_save_inspect': {'action': 'inspect (default) or check.',
+ 'fnv_save_inspect': {'action': 'inspect (default), check or baseline.',
                       'plugin': 'For check: only this plugin.',
                       'types': 'Changed-form record types to keep (QUST, ACHR, REFR...). Null: all.',
                       'forms': 'Form ids to keep (hex). Null: all.',

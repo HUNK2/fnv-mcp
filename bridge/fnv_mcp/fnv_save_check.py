@@ -3,8 +3,11 @@
 ScriptLocals::LoadGame (0x005A9950, proven) restores script variables by index (bit 31 marks a reference variable),
 never by name. So a script whose variables were inserted, removed or reordered after the save gives its values to
 other variables on load. The save itself holds no names: the names a save was made with come from a baseline, the
-variable tables of its quest scripts recorded when the save was first checked or written by fnv_test_save save
-(state folder fnv/save-baselines). Without a baseline only dropped indices and reference/number changes can be seen.
+variable tables of its quest scripts recorded right after the save was written: by fnv_test_save save (origin "at
+save"), or by fnv_save_inspect action=baseline (origin "baseline action"), which refuses when an active plugin is newer
+than the save, since its tables may postdate it (state folder fnv/save-baselines). check never records one: a table
+recorded after a mod update would hide the very shift it is looking for. Without a baseline only dropped indices and
+reference/number changes can be seen, and check says so.
 
 Also checked: changed forms whose plugin left the load order or whose record is gone, created references whose base is
 gone, and per plugin how many forms the save holds and with which change flags.
@@ -68,6 +71,17 @@ class Tables:
     def active(self, plugin):
         return (plugin or '').lower() in self.by_name
 
+    def newer_than(self, mtime):
+        """Names of active plugin files written after mtime (their script tables may postdate a save of then)."""
+        out = []
+        for e in self.entries:
+            try:
+                if e.get('path') and Path(e['path']).stat().st_mtime > mtime:
+                    out.append(e['name'])
+            except OSError:
+                continue
+        return out
+
     def record_exists(self, plugin, local):
         return self.data._winner_row(self.entries, 'type', plugin.lower(), local) is not None
 
@@ -102,10 +116,23 @@ def _key(save, form):
     return plugin, form & 0xFFFFFF
 
 
-def record_baseline(path, data, state_dir, tables=None):
-    """Write the variable tables of the save's quest scripts as they are on disk now. Returns the baseline."""
+class BaselineRefused(Exception):
+    """An active plugin is newer than the save: tables recorded now may not be the ones the save was made with."""
+
+    def __init__(self, newer):
+        super().__init__('%d active plugin%s newer than the save (%s)' % (
+            len(newer), ' is' if len(newer) == 1 else 's are', ', '.join(newer[:5])))
+        self.newer = newer
+
+
+def record_baseline(path, data, state_dir, tables=None, origin='at save'):
+    """Write the variable tables of the save's quest scripts as they are on disk now. Returns the baseline. Refuses
+    (BaselineRefused) when an active plugin file is newer than the save."""
     save = fnv_save.Save(path)
     tables = tables or Tables(data)
+    newer = tables.newer_than(_stamp(path)['mtime'] + 1)
+    if newer:
+        raise BaselineRefused(newer)
     quests = {}
     for c in save.changes:
         if c['type'] != 'QUST' or c['form'] is None or c['form'] >= 0xFF000000:
@@ -117,7 +144,7 @@ def record_baseline(path, data, state_dir, tables=None):
         if table is not None:
             quests['%s:%06X' % (plugin, local)] = {'script': script,
                                                    'variables': {str(i): v for i, v in sorted(table.items())}}
-    baseline = {'save': Path(path).name, **_stamp(path), 'quests': quests}
+    baseline = {'save': Path(path).name, **_stamp(path), 'origin': origin, 'quests': quests}
     out = baseline_path(state_dir, path)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(baseline, indent=1), encoding='utf-8')
@@ -151,10 +178,11 @@ def compare_variables(saved, now, before=None):
                          'what': 'the value saved for %s loads into %s (variables are restored by index)%s' % (
                              old['name'], cur['name'], '; %s is now variable %d' % (old['name'], moved_to)
                              if moved_to is not None else '; %s no longer exists' % old['name'])})
-        elif old and old.get('type') and old['type'] != cur['type'] and                 not any(r.get('index') == index and r['problem'] == 'type changed' for r in rows):
+        elif (old and old.get('type') and old['type'] != cur['type']
+              and not any(r.get('index') == index and r['problem'] == 'type changed' for r in rows)):
             rows.append({'problem': 'type changed', 'severity': 'warning', 'index': index, 'name': cur['name'],
-                             'was': old['type'], 'now': cur['type'],
-                             'what': 'declared %s when saved, %s now' % (old['type'], cur['type'])})
+                         'was': old['type'], 'now': cur['type'],
+                         'what': 'declared %s when saved, %s now' % (old['type'], cur['type'])})
     if before:
         gone = [v['name'] for i, v in before.items() if i not in now and i not in saved and v.get('name')]
         for name in gone:
@@ -163,7 +191,7 @@ def compare_variables(saved, now, before=None):
     return rows
 
 
-def check(path, data, state_dir, plugin=None, record=True, tables=None):
+def check(path, data, state_dir, plugin=None, tables=None):
     save = fnv_save.Save(path)
     tables = tables or Tables(data)
     stored = baseline_path(state_dir, path)
@@ -231,12 +259,6 @@ def check(path, data, state_dir, plugin=None, record=True, tables=None):
                 before = {int(i): v for i, v in baseline['quests'][key]['variables'].items()}
             for r in compare_variables(saved, now, before):
                 problems.append({'form': fid, 'type': 'QUST', 'quest': key, 'script': script, **r})
-    recorded = None
-    if record and baseline is None:
-        try:
-            recorded = record_baseline(path, data, state_dir, tables)
-        except (OSError, fnv_save.SaveFormatError):
-            recorded = None
     order = {'error': 0, 'warning': 1}
     problems.sort(key=lambda p: (order.get(p.get('severity'), 2), p.get('form') or ''))
     plugins = [{**v, 'changed': sorted(v['changed'])} for v in per_plugin.values()]
@@ -244,8 +266,10 @@ def check(path, data, state_dir, plugin=None, record=True, tables=None):
     errors = sum(1 for p in problems if p.get('severity') == 'error')
     return {'save': str(save.path), 'plugin': plugin, 'errors': errors, 'warnings': len(problems) - errors,
             'problems': problems, 'questScriptsChecked': quests_checked, 'perPlugin': plugins,
-            'baseline': 'used (recorded %s)' % stored.name if baseline else
-                        ('recorded now: run check again after changing the scripts to see shifted variables'
-                         if recorded else 'none'),
+            'baseline': 'used (%s, %s)' % (baseline.get('origin') or 'unknown origin', stored.name) if baseline else
+                        'none: shifted and renamed variables cannot be seen (the save holds indices only). Next: '
+                        'fnv_test_save save records one with each test save; for another save run fnv_save_inspect '
+                        'action=baseline right after saving, before the scripts change',
+            'baselineOrigin': baseline.get('origin') if baseline else None,
             'notChecked': 'object-script variables in reference bodies (not decoded); renamed or reordered variables '
                           'without a baseline (the save holds indices only)'}

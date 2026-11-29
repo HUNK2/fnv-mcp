@@ -71,6 +71,8 @@ MUTATING_ACTIONS = {
     # calendar_set: set_hour, advance_hours or timescale given (calendar alone reads it)
     # the compile sets the console and verbose-print flags in game memory for the frame (restored) and keeps a Script
     'fnv_compile_ingame': '*',
+    # reset_force: fnv_cell_grid reset with force=true (plain reset, grid and stream read)
+    'fnv_cell_grid': {'reset_force'},
     'fnv_time': {'calendar_set', 'pause', 'resume', 'force_resume', 'hold', 'release', 'step', 'fixed', 'speed'},
     'fnv_undo': '*',
     'fnv_ui_do': '*',
@@ -1319,15 +1321,18 @@ def register(server, project, annotations, result_type, maintain=False, offline=
 
     @server.tool(annotations=read)
     async def fnv_form_live_diff(form: Ref | None = None,
-                                 plugin: Annotated[str, Field(max_length=200)] | None = None) -> result_type:
+                                 plugin: Annotated[str, Field(max_length=200)] | None = None,
+                                 limit: Annotated[int, Field(ge=1, le=500)] = 50,
+                                 offset: Annotated[int, Field(ge=0)] = 0) -> result_type:
         """A form as it is in memory now versus its winning plugin record: name, value, weight, health, damage,
         script (from the decomp's component layouts), global values and quest data. Lists the fields that differ,
         meaning scripts, console commands or the engine changed them at runtime. plugin: every record of it, worst
         first."""
         def run():
             if (form is None) == (plugin is None):
-                raise ValueError('Give form (one form) or plugin (every record of a plugin), not both')
-            return saves_cells.plugin_live_diff(plugin) if plugin else social.form_live_diff(form)
+                raise ValueError('Give form (one form) or plugin (every record of a plugin), not both. Next: '
+                                 'fnv_form_live_diff form=<id>, or plugin=<name.esp>')
+            return saves_cells.plugin_live_diff(plugin, limit, offset) if plugin else social.form_live_diff(form)
         return await invoke('fnv_form_live_diff', run)
 
     # ------------------------------------------------------------------ agent wave
@@ -1635,15 +1640,17 @@ def register(server, project, annotations, result_type, maintain=False, offline=
 
     @server.tool(annotations=act)
     async def fnv_cell_grid(action: Literal['grid', 'reset', 'stream'] = 'grid', cell: Ref | None = None,
-                            force: bool = False) -> result_type:
+                            force: bool = False, limit: Annotated[int, Field(ge=1, le=500)] = 50,
+                            offset: Annotated[int, Field(ge=0)] = 0) -> result_type:
         """grid: which cells are loaded and why: the exterior grid (uGridsToLoad), the interior, the cell buffers,
         each cell with its grid coordinates and load state. reset: will a cell reset on its next load (detach time,
         iHoursToRespawnCell, encounter zone); force=true marks it (undoable). stream: cell-load tasks alive now."""
         if action == 'reset':
-            return await invoke('fnv_cell_grid', lambda: saves_cells.cell_reset(cell, force), 'act' if force else 'read')
+            return await invoke('fnv_cell_grid', lambda: saves_cells.cell_reset(cell, force),
+                                action='reset_force' if force else 'reset')
         if action == 'stream':
-            return await invoke('fnv_cell_grid', lambda: saves_cells.cell_stream())
-        return await invoke('fnv_cell_grid', lambda: engine_ai.cell_grid())
+            return await invoke('fnv_cell_grid', lambda: saves_cells.cell_stream(limit, offset), action='stream')
+        return await invoke('fnv_cell_grid', lambda: engine_ai.cell_grid(), action='grid')
 
     # ------------------------------------------------------------------ phase 2: control
     Filter = dict[str, Any]

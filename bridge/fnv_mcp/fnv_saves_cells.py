@@ -15,7 +15,7 @@ import struct
 
 from .fnv_conv import ConvError, page, resolve_ref, verdict
 from .fnv_facts import FACTS
-from .fnv_live import LiveError
+from .fnv_live import LiveError, undo_op
 
 QUEST_TYPE, SCRIPT_TYPE, CELL_TYPE = 0x47, 0x11, 0x39
 ACTOR_BASE_TYPES = {0x2A: 'NPC_', 0x2B: 'CREA'}
@@ -23,9 +23,14 @@ REF_TYPES = {0x3A: 'REFR', 0x3B: 'ACHR', 0x3C: 'ACRE', 0x3D: 'PMIS', 0x3E: 'PGRE
 FORM_SIGNATURES = {0x06: 'GLOB', 0x07: 'CLAS', 0x08: 'FACT', 0x11: 'SCPT', 0x39: 'CELL', 0x45: 'INFO', 0x47: 'QUST',
                    0x49: 'PACK', 0x55: 'FLST', **REF_TYPES}
 FORM_DELETED, FORM_DISABLED, FORM_TEMPORARY = 0x20, 0x800, 0x4000
+RECORD_PERSISTENT = 0x400                   # a REFR record flag: the ref is always in memory, whatever cell is loaded
+PLUGIN_DIFF_MAX = 2000                      # records compared per plugin= call (each costs companion round trips)
+ACTOR_REF_TYPES = ('ACHR', 'ACRE')
+PLACED_TYPES = ('REFR', 'ACHR', 'ACRE', 'PGRE', 'PMIS')
 EXTRA_SCRIPT, EXTRA_DETACH_TIME, EXTRA_ZONE = 0x0D, 0x0B, 0x74
 LIFE_STATES = {0: 'alive', 1: 'dying', 2: 'dead', 3: 'unconscious', 4: 'reanimate', 5: 'restrained',
                6: 'essential unconscious'}
+STREAM_SCAN_CAP = 300                       # ObjectTools.find's object cap
 TASK_LABEL = 'ExteriorCellLoaderTask for cell ( %i, %i )'      # the format string of GetDescription 0x00527DF0
 CELL_TASK_CLASSES = ('ExteriorCellLoaderTask', 'BGSTerrainChunkLoadTask', 'BGSDistantObjectBlockLoadTask',
                      'BGSDistantTreeBlockLoadTask')
@@ -40,6 +45,52 @@ def _u32(raw, at):
 
 def _f32(raw, at):
     return struct.unpack_from('<f', raw, at)[0] if raw is not None and len(raw) >= at + 4 else None
+
+
+def read_extras(live, list_base, limit=120):
+    """{extra type: (node, field u32 at +0x0C, u32 at +0x10)} of a BaseExtraList at list_base."""
+    node = live.u32s([list_base + 4])[0]
+    out, seen = {}, set()
+    while node and node not in seen and len(seen) < limit:
+        seen.add(node)
+        raw = live.reads([(node, 0x14)])[0]
+        if raw is None:
+            break
+        out.setdefault(raw[4], (node, _u32(raw, 0x0C), _u32(raw, 0x10)))
+        node = _u32(raw, 8)
+    return out
+
+
+DETACH_FORCED = 0xFFFFFFFF
+
+
+@undo_op('cell_detach', repeatable=True)
+def _undo_cell_detach(live, entry, undo):
+    """Write a cell's old detach time back over the -1 ResetInterior set, only into the same live object: the cell
+    must still resolve to the pointer it had, and the ExtraDetachTime node is found again in its extra list now (the
+    node read at reset time may be freed once the cell resets, reloads or a save loads)."""
+    cell = undo['cell']
+    try:
+        r = live.resolve(cell)
+    except LiveError as e:
+        if e.code not in ('REF_NOT_FOUND', 'FORM_NOT_FOUND', 'NOT_FOUND'):
+            raise
+        return {'undone': False, 'reason': 'cell %s is not in memory now: nothing written' % cell}
+    if r['ptr'] != int(undo['cellPtr'], 16):
+        return {'undone': False, 'reason': 'cell %s is another object now (0x%08X, was %s): nothing written'
+                % (cell, r['ptr'], undo['cellPtr'])}
+    if (live.form_ids([r['ptr']])[0] or {}).get('formType') != CELL_TYPE:
+        return {'undone': False, 'reason': '%s is no longer a cell at that address: nothing written' % cell}
+    found = read_extras(live, r['ptr'] + _O['TESObjectCELL.extraList']).get(EXTRA_DETACH_TIME)
+    if not found:
+        return {'undone': False, 'reason': 'cell %s has no detach time now: it has already reset; nothing to undo'
+                % cell}
+    node, value, _ = found
+    if value != DETACH_FORCED:
+        return {'undone': False, 'reason': 'the detach time of %s is %s, not the -1 ResetInterior set: the cell has '
+                'already reset or detached again; nothing to undo' % (cell, value)}
+    live.link.write(node + 0x0C, struct.pack('<I', int(undo['old'])))
+    return {'changeSeen': True}
 
 
 def _gate(name, passed, value=None, note=None):
@@ -141,18 +192,7 @@ class SavesCellsTools:
 
     # ------------------------------------------------------------------ helpers
     def _extras(self, list_base, limit=120):
-        """{extra type: (node, field u32 at +0x0C, u32 at +0x10)} of a BaseExtraList at list_base."""
-        node = self.live.u32s([list_base + 4])[0]
-        out, seen = {}, set()
-        while node and node not in seen and len(seen) < limit:
-            seen.add(node)
-            raw = self.live.reads([(node, 0x14)])[0]
-            if raw is None:
-                break
-            kind = raw[4]
-            out.setdefault(kind, (node, _u32(raw, 0x0C), _u32(raw, 0x10)))
-            node = _u32(raw, 8)
-        return out
+        return read_extras(self.live, list_base, limit)
 
     def _quests(self):
         dh = self.live.u32s([self.agent.DATA_HANDLER])[0]
@@ -407,33 +447,41 @@ class SavesCellsTools:
                 name = None
         name = name or head.get('formId')
         live.changing('cell reset')
-        undo = {'op': 'write', 'address': '0x%08X' % (node + 0x0C), 'hex': struct.pack('<I', old).hex()} if node else None
-        entry = live.journal.add({'kind': 'cell_reset', 'cell': head.get('formId'), 'undo': undo})
+        undo = ({'op': 'cell_detach', 'cell': head.get('formId'), 'cellPtr': '0x%08X' % r['ptr'], 'old': old}
+                if node and old != DETACH_FORCED else None)
+        entry = live.journal.add({'kind': 'cell_reset', 'state': 'pending', 'cell': head.get('formId'), 'undo': undo})
         result = live.console('ResetInterior %s' % name)
         if not result.get('accepted'):
-            raise LiveError('CALL_REJECTED', 'The game rejected ResetInterior %s: %s' % (name, result.get('output')),
-                            result)
+            live.journal.mark_undone([entry['id']])
+            raise LiveError('CALL_REJECTED', 'The game rejected ResetInterior %s: %s. Next: give the cell by its '
+                            'EditorID (ResetInterior takes interiors), or check fnv_cell_grid action=reset without force.'
+                            % (name, result.get('output')), result)
+        live.journal.confirm(entry['id'], {'accepted': True})
         after = self._extras(r['ptr'] + _O['TESObjectCELL.extraList']).get(EXTRA_DETACH_TIME)
         out.update(forced=True, detachTimeAfter=after[1] if after else None, journalId=entry['id'],
                    undoable=bool(undo))
         return verdict('%s is marked to reset on its next load' % head.get('formId'),
                        'ResetInterior (Cmd_ResetInterior_Execute, proven) set its detach time to -1. Leave the cell and '
                        'come back (or load it again) to see the reset. %s' % (
-                           'fnv_undo writes the old detach time back.' if undo else
-                           'Not undoable: the cell had no detach time before.'), **out)
+                           'fnv_undo writes the old detach time back while the cell is the same object and still '
+                           'marked; after the reset there is nothing to undo.' if undo else
+                           'Not undoable: the cell had no detach time before, or was already marked.'), **out)
 
     # ================================================================== fnv_cell_grid stream
     def cell_stream(self, limit=500, offset=0):
         self.live.in_game()
         if self.object_finder is None:
             raise ConvError('NO_FINDER', 'stream needs the pool scanner (fnv_object find)')
-        rows, counts = [], {}
+        rows, counts, truncated = [], {}, []
         for cls in CELL_TASK_CLASSES:
             try:
                 found = self.object_finder(cls)
             except ConvError:
-                found = []
+                counts[cls] = None           # not in the RTTI, or not scannable: unknown, not 0
+                continue
             counts[cls] = len(found)
+            if len(found) >= STREAM_SCAN_CAP:
+                truncated.append(cls)
             if cls != 'ExteriorCellLoaderTask':
                 rows += [{'task': '0x%08X' % p, 'class': cls, 'label': cls, 'state': None, 'pending': None}
                          for p in found]
@@ -457,8 +505,10 @@ class SavesCellsTools:
                                                                           pending),
                        'Live task objects found in the pools by class (fnv_object find). ExteriorCellLoaderTask rows '
                        'carry the label its GetDescription prints and the loaded byte of its load data; the other '
-                       'classes are counted only (no known layout). state is the raw task state (+0x0C).',
-                       countsByClass=counts, **page(rows, limit, offset))
+                       'classes are counted only (no known layout). state is the raw task state (+0x0C). The scan '
+                       'reads pool blocks only (tasks in the general heap are missed) and stops at %d objects per '
+                       'class, so an empty list is not proof that nothing is pending.' % STREAM_SCAN_CAP,
+                       countsByClass=counts, truncatedClasses=truncated, **page(rows, limit, offset))
 
     # ================================================================== fnv_form pending
     def form_pending(self, form):
@@ -512,36 +562,54 @@ class SavesCellsTools:
                              'GetChangeFlagName 0x0083FEF0 names (fnv_save)'])
 
     # ================================================================== fnv_form_live_diff plugin=
-    def plugin_live_diff(self, plugin, limit=500, offset=0):
+    def plugin_live_diff(self, plugin, limit=50, offset=0):
         self.live.in_game()
         if self.data is None or self.social is None:
-            raise LiveError('NO_DATA', 'Plugin records are not available')
+            raise LiveError('NO_DATA', 'Plugin records are not available. Next: fnv_record index builds the record '
+                            'index, then call again.')
         records, start = [], 0
-        while True:
+        while len(records) <= PLUGIN_DIFF_MAX:      # one record past the cap says the plugin has more
             found = self.data.record_find(plugin=plugin, limit=1000, offset=start)['results']
             records += found
             if len(found) < 1000:
                 break
             start += 1000
-        rows = []
-        for rec in records:
-            rows.append(self._plugin_row(plugin, rec))
-        order = {'missing': 0, 'changed': 1, 'overridden': 2, 'not compared': 3, 'same': 4}
-        rows.sort(key=lambda row: (order.get(row['status'], 5), row['formId'] or ''))
+        truncated = len(records) > PLUGIN_DIFF_MAX
+        records = records[:PLUGIN_DIFF_MAX]
+        rows = [self._plugin_row(plugin, rec) for rec in records]
+        order = {'missing': 0, 'changed': 1, 'overridden': 2, 'not loaded': 3, 'not compared': 4, 'same': 5}
+        rows.sort(key=lambda row: (order.get(row['status'], 6), row['formId'] or ''))
         counts = {}
         for row in rows:
             counts[row['status']] = counts.get(row['status'], 0) + 1
         bad = counts.get('missing', 0) + counts.get('changed', 0)
-        return verdict('%d of %d records of %s differ from the file or are missing' % (bad, len(rows), plugin),
-                       'Each record against memory now, worst first: missing (not in the game), changed (fields or '
-                       'a placed reference moved, disabled or deleted), overridden (a later plugin wins), not compared '
-                       '(no field the tool reads), same.', plugin=plugin, counts=counts, **page(rows, limit, offset))
+        reason = ('Each record against memory now, worst first: missing (not in the game), changed (fields or a placed '
+                  'reference moved, disabled or deleted), overridden (a later plugin wins), not loaded (a reference '
+                  'of a cell that is not loaded), not compared (no field the tool reads), same. Actors move by '
+                  'themselves: their position is shown, never counted as a change.')
+        if truncated:
+            reason += (' Only the first %d records were compared (the plugin has more). Next: fnv_form_live_diff '
+                       'form=<id> for one record, or fnv_crawl for a whole plugin.' % PLUGIN_DIFF_MAX)
+        return verdict('%d of %d records of %s%s differ from the file or are missing' % (
+                           bad, len(rows), plugin, ' compared' if truncated else ''), reason,
+                       plugin=plugin, counts=counts, truncated=truncated, recordsCompared=len(rows),
+                       **page(rows, limit, offset))
+
+    def _persistent(self, form_id):
+        """The REFR record's persistent flag from the record index, or None when it cannot be read."""
+        try:
+            entries = self.data._active()[0]
+            owner, local = self.data._resolve(entries, form_id)
+            row = self.data._winner_row(entries, 'flags', owner, local)
+        except Exception:  # noqa: BLE001 - an index without the row: unknown
+            return None
+        return bool(row[0] & RECORD_PERSISTENT) if row and row[0] is not None else None
 
     def _plugin_row(self, plugin, rec):
         row = {'formId': rec.get('formId'), 'type': rec.get('type'), 'editorId': rec.get('editorId'),
                'winner': rec.get('winner')}
         overridden = rec.get('winner') and rec['winner'].lower() != plugin.lower()
-        if rec.get('type') in ('REFR', 'ACHR', 'ACRE', 'PGRE', 'PMIS'):
+        if rec.get('type') in PLACED_TYPES:
             return self._ref_row(row, overridden)
         try:
             diff = self.social.form_live_diff(rec['formId'])
@@ -559,7 +627,11 @@ class SavesCellsTools:
         try:
             r = resolve_ref(self.live, row['formId'])
         except Exception as e:  # noqa: BLE001
-            return {**row, 'status': 'missing', 'why': str(e)}
+            if self._persistent(row['formId']):
+                return {**row, 'status': 'missing', 'why': 'a persistent reference, which is always in memory, is '
+                        'not: %s' % e}
+            return {**row, 'status': 'not loaded', 'why': 'not in memory: its cell is not loaded (or the reference '
+                    'is gone). Load its cell to compare it.'}
         head = self.live.form_ids([r['ptr']])[0] or {}
         flags = head.get('flags') or 0
         pos = self.live.values(['GetPos X', 'GetPos Y', 'GetPos Z'], r['ptr'])
@@ -569,13 +641,19 @@ class SavesCellsTools:
             changed.append({'field': 'deleted', 'plugin': False, 'live': True})
         if flags & FORM_DISABLED:
             changed.append({'field': 'disabled', 'plugin': None, 'live': True})
+        moved = None
         if built and all(isinstance(v, (int, float)) for v in pos):
             far = max(abs(a - b) for a, b in zip(built, pos))
             if far > 1.0:
-                changed.append({'field': 'position', 'plugin': [round(v, 2) for v in built],
-                                'live': [round(v, 2) for v in pos], 'moved': round(far, 2)})
+                moved = {'field': 'position', 'plugin': [round(v, 2) for v in built],
+                         'live': [round(v, 2) for v in pos], 'moved': round(far, 2)}
+        if moved and row['type'] not in ACTOR_REF_TYPES:
+            changed.append(moved)
         status = 'changed' if changed else 'overridden' if overridden else 'same' if built else 'not compared'
-        return {**row, 'status': status, 'changed': changed or None}
+        out = {**row, 'status': status, 'changed': changed or None}
+        if moved and row['type'] in ACTOR_REF_TYPES:
+            out['walked'] = moved            # informational: an actor's position is its AI's, not a change
+        return out
 
     def _built_position(self, form_id):
         try:

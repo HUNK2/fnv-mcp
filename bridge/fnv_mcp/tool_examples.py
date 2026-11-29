@@ -502,7 +502,8 @@ ACTIONS = {
         'list': 'Saved replays.'},
     'fnv_save_inspect': {
         'inspect': 'Decode a save: header, plugins, globals and changed forms.',
-        'check': 'Is the save safe with the plugins and scripts now (variables shifted by index).'},
+        'check': 'Is the save safe with the plugins and scripts now (variables shifted by index).',
+        'baseline': "Record the save's script variable tables, right after saving, for check."},
     'fnv_script_coverage': {
         'start': 'Record every script statement that runs.',
         'stop': 'Per script, the share of lines run and the lines never run.',

@@ -14,7 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fnv_mcp import fnv_save_check  # noqa: E402
 from fnv_mcp.fnv_live import LiveError  # noqa: E402
-from fnv_mcp.fnv_saves_cells import (SavesCellsTools, reset_rule, saving_allowed,  # noqa: E402
+from fnv_mcp.fnv_live import UNDO_OPS  # noqa: E402
+from fnv_mcp.fnv_live_tools import gated_kind  # noqa: E402
+from fnv_mcp.fnv_saves_cells import (PLUGIN_DIFF_MAX, SavesCellsTools, reset_rule, saving_allowed,  # noqa: E402
                                      zone_should_reset)
 
 from test_fnv_save_and_engine_ai import make_save  # noqa: E402
@@ -50,8 +52,29 @@ class Journal:
         self.entries = []
 
     def add(self, entry):
-        self.entries.append(entry)
+        self.entries.append(dict(entry))
         return {'id': 'j%d' % len(self.entries), **entry}
+
+    def _at(self, entry_id):
+        return self.entries[int(entry_id[1:]) - 1]
+
+    def confirm(self, entry_id, after=None):
+        self._at(entry_id)['state'] = 'done'
+
+    def mark_undone(self, ids, landed=()):
+        for i in ids:
+            self._at(i)['state'] = 'undone'
+
+
+class FakeLink:
+    def __init__(self, mem):
+        self.mem, self.writes = mem, []
+
+    def write(self, address, data):
+        before = self.mem.read(address, len(data))
+        self.mem.put(address, data)
+        self.writes.append((address, bytes(data)))
+        return before
 
 
 class FakeLive:
@@ -59,6 +82,7 @@ class FakeLive:
         self.mem = Mem()
         self.lists, self.forms, self.refs, self.vals = {}, {}, {}, {}
         self.console_lines, self.journal, self.changes = [], Journal(), []
+        self.link = FakeLink(self.mem)
 
     def in_game(self):
         return {'loaded': True}
@@ -288,7 +312,7 @@ class CellResetTests(unittest.TestCase):
         m.u32(0x910C, 100)
         m.u32(0x011CA164, 72)
         live.forms[0x6000] = ('0000AAAA', 0x39)
-        live.refs['MyCell'] = 0x6000
+        live.refs['MyCell'] = live.refs['0000AAAA'] = 0x6000
         live.vals['GameDaysPassed'] = 10.0
         return live
 
@@ -301,6 +325,9 @@ class CellResetTests(unittest.TestCase):
         self.assertEqual(live.console_lines, [])
 
     def test_force_is_journaled_with_an_undo(self):
+        self.forced()
+
+    def forced(self):
         live = self.cell()
 
         def console(line, ref=0):
@@ -311,8 +338,49 @@ class CellResetTests(unittest.TestCase):
         out = SavesCellsTools(FakeAgent(live)).cell_reset('MyCell', force=True)
         self.assertEqual(live.console_lines, ['ResetInterior 0000AAAA'])
         self.assertEqual(out['detachTimeAfter'], 0xFFFFFFFF)
-        undo = live.journal.entries[0]['undo']
-        self.assertEqual(undo, {'op': 'write', 'address': '0x0000910C', 'hex': struct.pack('<I', 100).hex()})
+        entry = live.journal.entries[0]
+        self.assertEqual(entry['state'], 'done')
+        self.assertEqual(entry['undo'], {'op': 'cell_detach', 'cell': '0000AAAA', 'cellPtr': '0x00006000', 'old': 100})
+        return live, entry
+
+    def test_undo_writes_back_into_the_same_cell(self):
+        live, entry = self.forced()
+        out = UNDO_OPS['cell_detach'](live, entry, entry['undo'])
+        self.assertEqual(out, {'changeSeen': True})
+        self.assertEqual(live.mem.read(0x910C, 4), struct.pack('<I', 100))
+
+    def test_undo_refuses_a_cell_that_already_reset(self):
+        live, entry = self.forced()
+        live.mem.u32(0x910C, 300)                      # detached again after the reset: a new time
+        out = UNDO_OPS['cell_detach'](live, entry, entry['undo'])
+        self.assertFalse(out['undone'])
+        self.assertIn('already reset', out['reason'])
+        self.assertEqual(live.link.writes, [])
+
+    def test_undo_refuses_a_freed_or_moved_cell(self):
+        live, entry = self.forced()
+        live.mem.u32(0x6000 + 0x28 + 4, 0)             # the extra list no longer holds the node
+        out = UNDO_OPS['cell_detach'](live, entry, entry['undo'])
+        self.assertFalse(out['undone'])
+        live.mem.block(0x6800, 0x100)
+        live.forms[0x6800] = ('0000AAAA', 0x39)
+        live.refs['0000AAAA'] = 0x6800                 # unloaded and loaded again at another address
+        out = UNDO_OPS['cell_detach'](live, entry, entry['undo'])
+        self.assertIn('another object', out['reason'])
+        self.assertEqual(live.link.writes, [])
+
+    def test_a_rejected_reset_leaves_no_open_entry(self):
+        live = self.cell()
+        live.console = lambda line, ref=0: {'accepted': False, 'output': ['bad']}
+        with self.assertRaises(LiveError) as caught:
+            SavesCellsTools(FakeAgent(live)).cell_reset('MyCell', force=True)
+        self.assertIn('Next:', str(caught.exception))
+        self.assertEqual(live.journal.entries[0]['state'], 'undone')
+
+    def test_only_force_is_an_act(self):
+        self.assertEqual(gated_kind('fnv_cell_grid', 'reset_force', 'read'), 'act')
+        for action in ('reset', 'grid', 'stream'):
+            self.assertEqual(gated_kind('fnv_cell_grid', action, 'read'), 'read')
 
     def test_not_a_cell(self):
         live = world()
@@ -337,6 +405,20 @@ class StreamTests(unittest.TestCase):
         self.assertTrue(first['pending'])
         self.assertEqual(out['countsByClass']['BGSTerrainChunkLoadTask'], 1)
         self.assertEqual(out['total'], 2)
+        self.assertIn('pool blocks only', out['reason'])
+
+    def test_unscannable_class_is_unknown_and_rows_page(self):
+        from fnv_mcp.fnv_conv import ConvError
+        live = world()
+
+        def finder(cls):
+            if cls == 'BGSTerrainChunkLoadTask':
+                raise ConvError('NO_VTABLE', 'no class')
+            return [0xE000 + i for i in range(300)] if 'Tree' in cls else []
+        out = SavesCellsTools(FakeAgent(live), object_finder=finder).cell_stream(limit=10, offset=5)
+        self.assertIsNone(out['countsByClass']['BGSTerrainChunkLoadTask'])
+        self.assertEqual(out['truncatedClasses'], ['BGSDistantTreeBlockLoadTask'])
+        self.assertEqual((out['total'], out['count'], out['offset'], out['more']), (300, 10, 5, True))
 
 
 class PendingTests(unittest.TestCase):
@@ -403,6 +485,60 @@ class PluginDiffTests(unittest.TestCase):
         moved = next(r for r in out['rows'] if r['type'] == 'REFR')
         self.assertEqual(moved['changed'][0]['field'], 'position')
         self.assertIn('3 of 4', out['verdict'])
+        self.assertFalse(out['truncated'])
+
+    class RefData:
+        """A plugin of placed refs; flags as the record index holds them (0x400 = persistent)."""
+
+        def __init__(self, refs, extra=0):
+            self.refs, self.extra = refs, extra
+
+        def record_find(self, plugin=None, limit=25, offset=0):
+            rows = [{'formId': f, 'type': t, 'editorId': None, 'winner': 'My.esp'} for f, t, _ in self.refs]
+            rows += [{'formId': '02%06X' % i, 'type': 'MISC', 'editorId': None, 'winner': 'Later.esp'}
+                     for i in range(self.extra)]
+            return {'results': rows[offset:offset + limit]}
+
+        def record_show(self, form, all_versions=False, max_bytes=32):
+            return {'fields': [{'tag': 'DATA', 'hex': struct.pack('<6f', 0, 0, 0, 0, 0, 0).hex(' ')}]}
+
+        def _active(self):
+            return [], True
+
+        def _resolve(self, entries, form):
+            return 'my.esp', int(form, 16) & 0xFFFFFF
+
+        def _winner_row(self, entries, columns, owner, local):
+            flags = next(fl for f, _, fl in self.refs if int(f, 16) & 0xFFFFFF == local)
+            return (flags,)
+
+    def test_unloaded_refs_are_not_loaded_and_actors_walk(self):
+        live = world()
+        live.mem.block(0x4100, 0x40)
+        live.forms[0x4100] = ('01000013', 0x3B, 0)
+        live.refs['01000013'] = 0x4100
+        live.vals.update({'GetPos X': 500.0, 'GetPos Y': 0.0, 'GetPos Z': 0.0})
+        data = self.RefData([('01000011', 'REFR', 0), ('01000012', 'REFR', 0x400), ('01000013', 'ACHR', 0)])
+        out = SavesCellsTools(FakeAgent(live), data=data, social=object()).plugin_live_diff('My.esp')
+        status = {r['formId']: r['status'] for r in out['rows']}
+        self.assertEqual(status, {'01000011': 'not loaded', '01000012': 'missing', '01000013': 'same'})
+        actor = next(r for r in out['rows'] if r['formId'] == '01000013')
+        self.assertIsNone(actor['changed'])
+        self.assertEqual(actor['walked']['moved'], 500.0)
+        self.assertIn('1 of 3', out['verdict'])
+
+    def test_work_is_capped_and_rows_page(self):
+        live = world()
+
+        class Social:
+            def form_live_diff(self, form):
+                return {'changed': [], 'same': ['name']}
+        data = self.RefData([], extra=PLUGIN_DIFF_MAX + 500)
+        out = SavesCellsTools(FakeAgent(live), data=data, social=Social()).plugin_live_diff('My.esp', 25, 50)
+        self.assertTrue(out['truncated'])
+        self.assertEqual(out['recordsCompared'], PLUGIN_DIFF_MAX)
+        self.assertEqual((out['total'], out['count'], out['offset']), (PLUGIN_DIFF_MAX, 25, 50))
+        self.assertIn('Next:', out['reason'])
 
 
 Sub = namedtuple('Sub', 'tag data')
@@ -418,8 +554,11 @@ class SaveCheckTests(unittest.TestCase):
         self._tmp.cleanup()
 
     class Tables:
-        def __init__(self, now, active=('falloutnv.esm', 'test.esp')):
-            self.now, self.active_names = now, active
+        def __init__(self, now, active=('falloutnv.esm', 'test.esp'), newer=()):
+            self.now, self.active_names, self.newer = now, active, list(newer)
+
+        def newer_than(self, mtime):
+            return self.newer
 
         def active(self, plugin):
             return (plugin or '').lower() in self.active_names
@@ -437,31 +576,47 @@ class SaveCheckTests(unittest.TestCase):
         self.assertEqual(fnv_save_check.script_table(record),
                          {1: {'name': 'a', 'type': 'ref'}, 2: {'name': 'b', 'type': 'int'}})
 
-    def test_shifted_variables_need_the_baseline(self):
+    def test_check_never_records_and_says_so(self):
         tables = self.Tables({3: {'name': 'a', 'type': 'float'}})
         first = fnv_save_check.check(self.save, None, self.tmp, tables=tables)
         self.assertEqual(first['errors'], 0)
-        self.assertIn('recorded now', first['baseline'])
+        self.assertIsNone(first['baselineOrigin'])
+        self.assertTrue(first['baseline'].startswith('none'))
+        self.assertIn('Next:', first['baseline'])
+        self.assertFalse(fnv_save_check.baseline_path(self.tmp, self.save).exists())
+
+    def test_baseline_refused_when_a_plugin_is_newer(self):
+        tables = self.Tables({3: {'name': 'a', 'type': 'float'}}, newer=['Test.esp'])
+        with self.assertRaises(fnv_save_check.BaselineRefused) as caught:
+            fnv_save_check.record_baseline(self.save, None, self.tmp, tables=tables, origin='baseline action')
+        self.assertEqual(caught.exception.newer, ['Test.esp'])
+        self.assertFalse(fnv_save_check.baseline_path(self.tmp, self.save).exists())
+
+    def test_shifted_variables_need_the_baseline(self):
+        tables = self.Tables({3: {'name': 'a', 'type': 'float'}})
+        fnv_save_check.record_baseline(self.save, None, self.tmp, tables=tables)
         stored = json.loads(fnv_save_check.baseline_path(self.tmp, self.save).read_text())
         self.assertEqual(stored['quests']['Test.esp:000ABC']['variables']['3']['name'], 'a')
+        self.assertEqual(stored['origin'], 'at save')
         tables.now = {3: {'name': 'inserted', 'type': 'float'}, 4: {'name': 'a', 'type': 'float'}}
         second = fnv_save_check.check(self.save, None, self.tmp, tables=tables)
         shifted = [p for p in second['problems'] if p.get('problem') == 'shifted']
         self.assertEqual(len(shifted), 1)
         self.assertEqual((shifted[0]['savedAs'], shifted[0]['loadsInto'], shifted[0]['nowAtIndex']),
                          ('a', 'inserted', 4))
-        self.assertTrue(second['baseline'].startswith('used'))
+        self.assertTrue(second['baseline'].startswith('used (at save'))
+        self.assertEqual(second['baselineOrigin'], 'at save')
 
     def test_dropped_and_retyped_without_a_baseline(self):
-        dropped = fnv_save_check.check(self.save, None, self.tmp, record=False,
+        dropped = fnv_save_check.check(self.save, None, self.tmp,
                                        tables=self.Tables({1: {'name': 'x', 'type': 'float'}}))
         self.assertEqual([p['problem'] for p in dropped['problems']], ['dropped'])
-        retyped = fnv_save_check.check(self.save, None, self.tmp, record=False,
+        retyped = fnv_save_check.check(self.save, None, self.tmp,
                                        tables=self.Tables({3: {'name': 'r', 'type': 'ref'}}))
         self.assertEqual([p['problem'] for p in retyped['problems']], ['type changed'])
 
     def test_a_plugin_that_left_the_load_order(self):
-        out = fnv_save_check.check(self.save, None, self.tmp, record=False,
+        out = fnv_save_check.check(self.save, None, self.tmp,
                                    tables=self.Tables({}, active=('falloutnv.esm',)))
         self.assertEqual({p['problem'] for p in out['problems']}, {'plugin missing'})
         self.assertEqual(out['errors'], 0)
@@ -469,7 +624,7 @@ class SaveCheckTests(unittest.TestCase):
         self.assertEqual(out['perPlugin'][0]['forms'], 2)
 
     def test_plugin_filter(self):
-        out = fnv_save_check.check(self.save, None, self.tmp, plugin='FalloutNV.esm', record=False,
+        out = fnv_save_check.check(self.save, None, self.tmp, plugin='FalloutNV.esm',
                                    tables=self.Tables({}))
         self.assertEqual(out['perPlugin'], [])
 

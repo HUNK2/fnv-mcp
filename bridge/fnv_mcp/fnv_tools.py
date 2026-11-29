@@ -745,10 +745,37 @@ class FnvService:
 
         def action():
             out = fnv_save_check.check(self._save_path(save), DataTools(self.project), self.project.state_dir, plugin)
-            text = ('%d problems that break this save with the plugins now' % out['errors']) if out['errors'] else                 'No problem found that breaks this save with the plugins now'
+            if out['errors']:
+                text = '%d problems that break this save with the plugins now' % out['errors']
+            elif out['baselineOrigin'] is None:
+                text = 'No dropped or retyped variable or missing record; shifted variables not checked (no baseline)'
+            else:
+                text = 'No problem found that breaks this save with the plugins now'
             return {'verdict': text, 'reason': 'Script variables load by index (ScriptLocals::LoadGame), so the '
                     'variable tables of now are compared with the save and with its baseline. Baseline: %s.'
                     % out['baseline'], **out}
+        return self.run('fnv_save_inspect', action)
+
+    def save_baseline(self, save):
+        from . import fnv_save_check
+        from .fnv_conv import ConvError
+        from .fnv_data import DataTools
+
+        def action():
+            path = self._save_path(save)
+            try:
+                b = fnv_save_check.record_baseline(path, DataTools(self.project), self.project.state_dir,
+                                                   origin='baseline action')
+            except fnv_save_check.BaselineRefused as e:
+                raise ConvError('BASELINE_UNSAFE', 'No baseline recorded: %s, so their script tables may not be the '
+                               'ones %s was made with. Next: record the baseline right after saving, before changing '
+                               'scripts (fnv_test_save save does it for test saves).' % (e, path.name),
+                               {'newer': e.newer}) from None
+            return {'verdict': 'Baseline recorded for %d quest scripts of %s' % (len(b['quests']), path.name),
+                    'reason': 'fnv_save_inspect action=check compares these tables with the scripts of later builds '
+                              'to find shifted variables.',
+                    'file': fnv_save_check.baseline_path(self.project.state_dir, path).name,
+                    'quests': {k: {i: v['name'] for i, v in q['variables'].items()} for k, q in b['quests'].items()}}
         return self.run('fnv_save_inspect', action)
 
     def save_diff(self, before, after, types=None, forms=None, limit=200):
@@ -963,7 +990,7 @@ def register(server, project, observe, result_type, maintain=False):
     FormList = list[Annotated[str, Field(pattern=r'^(0x)?[0-9A-Fa-f]{1,8}$')]] | None
 
     @server.tool(annotations=observe)
-    async def fnv_save_inspect(save: SaveName, action: Literal['inspect', 'check'] = 'inspect',
+    async def fnv_save_inspect(save: SaveName, action: Literal['inspect', 'check', 'baseline'] = 'inspect',
                                types: TypeList = None, forms: FormList = None,
                                limit: Annotated[int, Field(ge=1, le=500)] = 100, offset: Offset = 0,
                                screenshot: bool = False,
@@ -972,9 +999,11 @@ def register(server, project, observe, result_type, maintain=False):
         changed forms with their change flags by name; ref positions and quest bodies (stages, log dates,
         objectives, script variables) decoded. Filter by record types or form ids; screenshot=true writes the
         thumbnail. check: is the save safe with the plugins now (script variables shifted, dropped or retyped,
-        missing plugins or records)."""
+        missing plugins or records). baseline: record its script tables now, right after saving."""
         if action == 'check':
             return await invoke(service.save_check, save, plugin)
+        if action == 'baseline':
+            return await invoke(service.save_baseline, save)
         return await invoke(service.save_inspect, save, types, forms, limit, offset, screenshot)
 
     @server.tool(annotations=observe)
