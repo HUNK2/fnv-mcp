@@ -29,6 +29,9 @@ from .fnv_time import STEP_MAX, _frame, frame_ops
 
 DEFAULT_SEED = 20261111
 FP_EVERY = 10              # frames between actor snapshots while a fingerprinted replay plays
+# A fingerprinted play (verify) steps with this fixed frame step: with frames of real length, game time and every
+# timer drifted from the first frame between two plays of the same replay (live check 2026-11-30).
+VERIFY_FPS = 60
 RECORD_FRAMES = 0xFFC0     # the longest record the fingerprint sampler keeps (its ring)
 
 
@@ -180,10 +183,12 @@ class ReplayTools:
             self.live.link.schedule(0, 'load "%s"' % rec['save'])
             time.sleep(1.0)
             self.live.game.wait_in_game(time.monotonic() + timeout, start='replay:%s' % name)
-        if self.agent is not None:
-            self.agent.rng(int(rec['seed']))
+        # Hold first, then seed: frames that ran between the seed and the hold drew a different number of times in
+        # each play (live check 2026-11-30: the index differed at frame 1).
         control, _ = shared_time(self.live)
         control.hold()
+        if self.agent is not None:
+            self.agent.rng(int(rec['seed']))
         done, at = [], 0
         fp = None
         if fingerprint:
@@ -206,7 +211,7 @@ class ReplayTools:
             done_frames = 0
             while done_frames < frames:   # pieces ending on FP_EVERY: an actor snapshot and a draw read after each
                 piece = min(frames - done_frames, FP_EVERY - (at + done_frames) % FP_EVERY)
-                self._step(control, piece)
+                self._step(control, piece, VERIFY_FPS)
                 done_frames += piece
                 fp.drain()
                 fp.snapshot(at + done_frames)
@@ -247,13 +252,16 @@ class ReplayTools:
         return self._save_run(name, 'play%d' % (max(numbers or [0]) + 1), fp.finish())
 
     @staticmethod
-    def _step(control, frames):
+    def _step(control, frames, fps=None):
         """Step `frames` frames in pieces the frame step accepts (it stops at STEP_MAX: a quiet stretch of a few
-        minutes was refused). Returns the frames stepped."""
+        minutes was refused), with a fixed frame step of fps when given. Returns the frames stepped."""
         left = frames
         while left > 0:
             piece = min(left, STEP_MAX)
-            control.step(piece)
+            if fps:
+                control.step(piece, fps)
+            else:
+                control.step(piece)
             left -= piece
         return frames
 

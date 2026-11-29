@@ -48,7 +48,12 @@ RNG_HELPERS = {
     0x00AA5230: 'MersenneTwister::GetRandomUInt(bound)', 0x00476BE0: 'MersenneTwister::GetRandomUInt()',
     0x00476B90: 'MersenneTwister::Float', 0x004DFF60: 'MersenneTwister::Float0To1', 0x004DFF20: 'MersenneTwister::Bool',
     0x00476B70: 'RandomFloat', 0x005C5420: 'RandomFloat0To1', 0x004DFF00: 'RandomBoolean',
-    0x00944480: 'BSRandom::Int', 0x00944460: 'GetRandomNumberInRange'}
+    0x00944480: 'BSRandom::Int', 0x00944460: 'GetRandomNumberInRange',
+    # Found in live stack walks 2026-11-30: thin wrappers whose own name says nothing about who drew. 0x00487F50
+    # (decomp 'DialogueRandom', tesleveledlist.cpp) is a plain GetRandomUInt() wrapper that leveled lists, weather,
+    # doors, lights and Load3D call; charged to it, leveled-list rolls looked like dialogue.
+    0x00487F50: 'GetRandomUInt wrapper (tesleveledlist.cpp)', 0x004DFEC0: 'RandomSignedUnitFloat',
+    0x0062E910: 'RandomSignedFloat'}
 # Direct callers of 0x00AA5230 in the engine map's call graph (2026-11-30); a draw from any other caller is one the
 # map does not know (an indirect call), reported as such.
 RNG_DIRECT_CALLERS = (0x00476BE0, 0x005A00A0, 0x0075E0B0, 0x00790330, 0x007908F0, 0x00944480, 0x00ADF080, 0x00AE9DE0,
@@ -270,10 +275,15 @@ class RngDraws:
                        byCaller=callers[:50], byDirectCaller=direct[:30], instances=inst_rows,
                        busiestFrames=[{'frame': f, 'draws': n} for f, n in per_frame.most_common(5)],
                        unknownDirectCallers=unknown or None,
-                       coverage={'core': 'MersenneTwister::GetRandomUInt 0x00AA5230 (decomp name; live pending)',
+                       coverage={'core': 'MersenneTwister::GetRandomUInt 0x00AA5230 (decomp name; live checked '
+                                         '2026-11-30: under the frame gate the index moved by exactly the counted '
+                                         'draws)',
                                  'helpersFromDecomp': sorted(RNG_HELPERS.values()),
                                  'directCallersInMap': [_hex(a) for a in RNG_DIRECT_CALLERS],
-                                 'live': 'pending: that every helper reaches the core is static evidence only',
+                                 'live': 'checked 2026-11-30: every helper was seen on the stack of a counted '
+                                         'draw; over hundreds of frames the index can fall a few draws short of the '
+                                         'count (about 1 in 20,000: threads drawing at once, the generator has no '
+                                         'lock)',
                                  'notCovered': CRT_RAND_NOTE},
                        notes=['lost counts draws the 4096-record ring overwrote before the read; byDirectCaller (a '
                               'table in the game) still counts them.',
@@ -299,7 +309,9 @@ class Settled:
             return []
         grid, interior = struct.unpack_from('<I', raw, 0x08)[0], struct.unpack_from('<I', raw, 0x34)[0]
         cells = []
-        if grid:
+        # Inside, only the interior counts: the exterior grid keeps the cells it had, detached (live check
+        # 2026-11-30: settled after a coc from Goodsprings into a store waited 60 s on "cells not attached").
+        if grid and not interior:
             g = self.live.reads([(grid, 0x14)])[0]
             if g:
                 dim, arr = struct.unpack_from('<II', g, 0x0C)
@@ -389,18 +401,21 @@ class Settled:
                                'time. Physics (Havok islands) is not tested.' % k,
                                met=True, frames=k, rounds=rounds, seconds=round(clock() - started, 2),
                                frame=res.get('frame'), cells=after['cells'],
+                               referencesChecked=(None if after.get('refs3d') is None else len(after['refs3d'])),
                                referencesWithout3D=self._no3d(after), queuedReferences=after['queuedReferences'],
                                notTested=['physics: the Havok island active flag has no known offset'] + (
                                    ['references: the list around the player could not be read (GetRefs)']
                                    if after.get('refs3d') is None else []),
-                               uses=['IOManager 0x01202D98 +0x18 (live pending)', 'loading flag 0x011DA0C0',
+                               uses=['IOManager 0x01202D98 +0x18', 'loading flag 0x011DA0C0',
                                      'cell state +0x26 (6 attached)', 'TESObjectREFR::Get3D slot 116 (proven)',
                                      'ModelLoader queued reference count (reported only, live pending)'])
             broke = why
             if clock() >= deadline:
-                raise ConvError('WAIT_TIMEOUT', 'Not settled after %g s (%d rounds): %s. Next: call fnv_wait_for '
-                                'settled again with a longer timeout, or look at the objects named.'
-                                % (timeout, rounds, broke['condition']),
+                short = (' (the window of %d frames alone takes about %.0f s at 60 fps, so it ran out of time)'
+                         % (k, k / 60.0)) if k / 60.0 > float(timeout) else ''
+                raise ConvError('WAIT_TIMEOUT', 'Not settled after %g s (%d rounds)%s: last %s. Next: call '
+                                'fnv_wait_for settled again with a longer timeout, or look at the objects named.'
+                                % (timeout, rounds, short, broke['condition']),
                                 {'notSettled': broke, 'rounds': rounds, 'frames': k})
 
     @staticmethod
@@ -437,7 +452,7 @@ class Settled:
 
 # ================================================================================== timeline
 TL_PREFIX = 'tl.'
-COST_US_BOUND = 2.0         # per recorded hooked call (fnv_script_profile measured about 1 us; live pending)
+COST_US_BOUND = 2.0         # per recorded hooked call; measured 0.13-0.16 us live 2026-11-30 (fnv_facts)
 NOISY_CALLS_PER_FRAME = 50
 PER_HOOK_READ = 1024
 # kind: (address, function, proof, nargs, flags, deref, what this / arg0 / arg1 are)
@@ -514,13 +529,23 @@ class TimelineYield:
         if not mine or COMPANION_HOOKS - len(hooks) >= self.need:
             return None
         frame = self._frame()
-        for h in mine:
-            self.deep.remove(h['id'])
-        self.paused = {'kinds': [h['label'][len(TL_PREFIX):] for h in mine], 'fromFrame': frame, 'by': self.by}
+        # Set before the loop and grown per removed hook: a remove that fails partway still leaves the kinds already
+        # removed in `paused`, so __exit__ puts them back and records the gap (review N1).
+        self.paused = {'kinds': [], 'fromFrame': frame, 'by': self.by}
+        try:
+            for h in mine:
+                self.deep.remove(h['id'])
+                self.paused['kinds'].append(h['label'][len(TL_PREFIX):])
+        except Exception:
+            if self.paused['kinds']:
+                self.__exit__()
+            else:
+                self.paused = None
+            raise
         return self.paused
 
     def __exit__(self, *exc):
-        if not self.paused:
+        if not self.paused or self.paused.get('restored') is not None:     # nothing paused, or already put back
             return False
         state = getattr(self.live, 'timeline_state', None) or {}
         gap = dict(self.paused, toFrame=self._frame())
@@ -630,8 +655,16 @@ class Timeline:
         frame = int(self.live.link.ping().get('frame') or 0)
         calls = dict(zip(hooks, self.live.u32s([int(h['callsAddress'], 16) for h in hooks.values()]))) if hooks else {}
         rows, total = [], 0.0
+        unknown = []
         for kind, h in hooks.items():
-            since = (state.get('since') or {}).get(kind, state.get('startFrame', frame))
+            since = (state.get('since') or {}).get(kind, state.get('startFrame'))
+            if since is None:
+                # The hook was put on by another server process (a restart or --reload): its start frame is not
+                # known here, so calls per frame cannot be measured (the counter would be read as one frame's).
+                unknown.append(kind)
+                rows.append({'kind': kind, 'calls': calls.get(kind), 'frames': None, 'callsPerFrame': None,
+                             'noisy': None})
+                continue
             frames = max(1, frame - since)
             per = (calls.get(kind) or h.get('calls') or 0) / frames
             total += per
@@ -640,9 +673,11 @@ class Timeline:
         bound_us = round(total * COST_US_BOUND, 1)
         return {'callsPerFrame': round(total, 2), 'boundMicrosecondsPerFrame': bound_us,
                 'boundShareAt60fps': round(bound_us / 16667.0, 4), 'perKind': rows,
+                'notMeasured': ({'kinds': unknown, 'why': 'put on by another server process: start frame unknown; '
+                                 'timeline_stop then timeline_start measures them again'} if unknown else None),
                 'noisy': [r['kind'] for r in rows if r['noisy']] or None,
                 'how': 'calls counted by the companion since each hook went on (measured); cost bound %g us per '
-                       'recorded call (live pending: compare fnv_profile frame with and without the timeline). '
+                       'recorded call (measured about 0.15 us live, so a safe upper bound). '
                        'A noisy kind can be turned off alone: timeline_stop kinds=[...].' % COST_US_BOUND}
 
     def read(self, since=0, ref=None, quest=None, kinds=None, limit=100, offset=0):
@@ -664,6 +699,9 @@ class Timeline:
         rows = self.decode(raw)
         if want:
             rows = [r for r in rows if r['kind'] in want or (r['kind'] == 'stage_command' and 'stage' in want)]
+        # An EditorID is looked up first: the game keeps no EditorID for most forms (a plugin's quest decodes with
+        # its form id only), so matching the decoded name alone found nothing (live check 2026-11-30).
+        ref, quest = self._form_spec(ref), self._form_spec(quest)
         if ref:
             rows = [r for r in rows if _names_form(r.get('subject'), ref) or _names_form(r.get('object'), ref)
                     or _names_form(r.get('target'), ref)]
@@ -680,6 +718,20 @@ class Timeline:
                        gaps=gaps or None, overhead=self.overhead(hooks))
 
     # ------------------------------------------------------------------ decoding
+    def _form_spec(self, spec):
+        """spec as a form id when it names a form the game knows (an EditorID, Plugin.esp:LOCALID...), else as given."""
+        if not spec:
+            return spec
+        text = str(spec).strip()
+        if text.lower().startswith('0x') or (len(text) == 8 and all(c in '0123456789abcdefABCDEF' for c in text)):
+            return spec
+        if not hasattr(self.live, 'resolve'):
+            return spec
+        try:
+            return self.live.resolve(text).get('formId') or spec
+        except Exception:  # noqa: BLE001 - not found: match the decoded EditorID as before
+            return spec
+
     def decode(self, raw):
         """Rows from {kind: records}: forms named, stage changes joined to the script command that issued them."""
         engine = self.live.engine()
@@ -992,13 +1044,22 @@ class Fingerprint:
         try:
             if self.slot is not None:
                 since = 0
-                while True:
+                # Read up to the frame finish was called at. While the game runs (fnv_replay record's stop) the
+                # sampler adds one sample a frame and the companion answers once a frame, so "read until a page
+                # comes back empty" never ended (live check 2026-11-30: record's stop hung).
+                try:
+                    end = int(self.live.link.ping().get('frame') or 0)
+                except Exception:  # noqa: BLE001 - no end frame: the page count below still ends the loop
+                    end = None
+                for _ in range(64):
                     page_ = self.live.link.one('samp', 'read', word(self.slot), word(since), word(2000))
                     got = page_.get('samples') or []
                     samples += got
                     if page_.get('dropped'):
                         self.notes.append('the sampler dropped %s samples' % page_['dropped'])
                     if not got or page_.get('next', since) == since:
+                        break
+                    if end is not None and int(got[-1].get('frame') or 0) >= end:
                         break
                     since = page_['next']
         finally:

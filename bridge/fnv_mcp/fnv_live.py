@@ -382,7 +382,8 @@ class LiveService:
             except Exception:  # noqa: BLE001 - a hint never changes the error
                 hint = None
             if hint:
-                message, recovery = '%s %s' % (message, hint), hint
+                stop = '' if message.rstrip().endswith(('.', ':')) else '.'
+                message, recovery = '%s%s %s' % (message.rstrip(), stop, hint), hint
         if code == 'INTERNAL_ERROR':           # a bug: no Python text to the agent (tool quality part 3)
             from .fnv_conv import internal_error
             message, data = internal_error(e)

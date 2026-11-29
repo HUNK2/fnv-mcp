@@ -67,7 +67,8 @@ class FactsTests(unittest.TestCase):
         for kind, (address, name, proof, *_rest) in d.KINDS.items():
             with self.subTest(kind=kind):
                 self.assertIn(address, by_address)
-                self.assertEqual(by_address[address]['live'], 'pending')
+                live = by_address[address]['live']
+                self.assertTrue(live == 'pending' or live.startswith('checked 2026-11-30'), live)
                 self.assertIn('proof', by_address[address])
         self.assertEqual(DETERMINISM_FACTS['TESQuest::SetStage']['proof'].split()[0], 'probable')
         self.assertIn(d.RNG_CORE, by_address)
@@ -88,6 +89,14 @@ class RngTests(unittest.TestCase):
         self.assertEqual(d.rng_caller(ENGINE, 0x00700010, []), (0x00700000, 'direct'))
         self.assertEqual(d.rng_caller(ENGINE, 0x00476BF0, []), (None, 'only helpers on the stack'))
 
+    def test_wrappers_seen_live_are_helpers(self):
+        # live 2026-11-30: the tesleveledlist.cpp wrapper 0x00487F50 took leveled-list rolls as its own draws
+        engine = FakeEngine({0x00476BE0: (0x20, 'GetRandomUInt()'), 0x00487F50: (0x20, 'DialogueRandom'),
+                             0x00487D00: (0x100, 'TESLeveledList::CalculateCurrentForm')})
+        self.assertEqual(d.rng_caller(engine, 0x00476BF0, [0x00487F5A, 0x00487D40]), (0x00487D00, 'stack'))
+        for helper in (0x00487F50, 0x004DFEC0, 0x0062E910):
+            self.assertIn(helper, d.RNG_HELPERS)
+
     def test_summary_counts_callers_instances_and_frames(self):
         live = SimpleNamespace(engine=lambda: ENGINE)
         rows = [(10, 0x00600000, 0xAA, 5), (10, 0x00600000, 0xAA, 5), (11, 0x00700000, 0xBB, 0), (12, None, 0xAA, 9)]
@@ -102,7 +111,7 @@ class RngTests(unittest.TestCase):
         self.assertEqual(out['boundZero'], 1)
         self.assertTrue(out['byDirectCaller'][0]['knownCaller'])
         self.assertEqual(len(out['unknownDirectCallers']), 1)
-        self.assertIn('pending', out['coverage']['live'])
+        self.assertIn('checked', out['coverage']['live'])
         self.assertIn('rand()', out['coverage']['notCovered'])
         self.assertTrue(out['verdict'].startswith('4 draws in 3 frames'))
 
@@ -249,6 +258,18 @@ class SettledTests(unittest.TestCase):
         self.assertEqual(gained['references'], ['0x00000002'])
         short = d.Settled.unsettled(self.snap(), self.snap(), {'met': False, 'frames': 4}, 30)
         self.assertIn('ran out of time', short['condition'])
+
+    def test_inside_only_the_interior_cell_counts(self):
+        import struct as st
+        tes, grid, interior, arr = 0x1000, 0x2000, 0x3000, 0x4000
+        mem = {tes: st.pack('<III', 0, 0, grid) + bytes(0x28) + st.pack('<I', interior) + bytes(8),
+               grid: bytes(0x0C) + st.pack('<II', 3, arr), interior + 0x26: b''}
+        mem.update({c + 0x26: b'' for c in range(0x5000, 0x5009)})     # the old exterior grid: detached
+        live = SimpleNamespace(u32s=lambda addrs: [tes if a == d.G_TES else 0x5000 + (a - arr) // 4 for a in addrs],
+                               reads=lambda spans: [mem.get(a, bytes(n))[:n] for a, n in spans])
+        self.assertEqual(d.Settled(live, None).cells(), [(interior, 6)])
+        mem[tes] = st.pack('<III', 0, 0, grid) + bytes(0x34)                    # outside: the grid counts
+        self.assertEqual(len(d.Settled(live, None).cells()), 9)
 
     def test_run_rounds_until_quiet(self):
         snaps = iter([self.snap(), self.snap(refs3d={1: True, 2: True}), self.snap(refs3d={1: True, 2: True}),
@@ -470,7 +491,9 @@ class FingerprintPlayTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.game.project = SimpleNamespace(state_dir=self.tmp.name)
-        control = SimpleNamespace(hold=lambda: None, release=lambda: None, step=self.game.step)
+        self.fps = []
+        control = SimpleNamespace(hold=lambda: None, release=lambda: None,
+                                  step=lambda n, fps=None: self.fps.append(fps) or self.game.step(n))
         snaps = []
         self.snaps = snaps
         for target, attr in ((replay_module, 'shared_time'), (replay_module, 'Injector'), (d, 'actor_snapshot'),
@@ -490,6 +513,7 @@ class FingerprintPlayTests(unittest.TestCase):
     def test_play_steps_in_pieces_and_keeps_snapshots_and_draws_by_offset(self):
         out = self.tools.play('door', load=False, fingerprint=True)
         self.assertEqual(out['frames'], 25)
+        self.assertEqual(set(self.fps), {60})       # a verify play steps with a fixed frame step
         run = self.tools._load_run('door', out['fingerprintRun'])
         self.assertEqual(sorted(map(int, run['actors'])), [0, 10, 20, 25])
         self.assertEqual(sorted(map(int, run['draws'])), list(range(1, 26)))
@@ -531,6 +555,25 @@ class FingerprintPlayTests(unittest.TestCase):
         run = self.tools._load_run('lc', 'record')
         self.assertEqual(sorted(map(int, run['actors'])), [0, 12])
         self.assertEqual(sum(sum(v.values()) for v in run['draws'].values()), 12)
+
+    def test_stop_ends_while_the_game_runs(self):
+        # live 2026-11-30: the companion answers once a frame, so every sampler read found one more sample and
+        # record's stop never came back
+        self.game.console = lambda text: {'output': ''}
+        self.game.game = SimpleNamespace(guard_direct=lambda why: None)
+        import fnv_mcp.fnv_replay as replay_module
+        sleep, replay_module.time.sleep = replay_module.time.sleep, lambda s: None
+        self.addCleanup(setattr, replay_module.time, 'sleep', sleep)
+        self.tools.record('lc', seed=5)
+        self.game.step(12)
+        one = self.game._one
+
+        def running(op, *args, **k):
+            if op == 'samp' and args[0] == 'read':
+                self.game.step(1)
+            return one(op, *args, **k)
+        self.game.link.one = running
+        self.assertEqual(self.tools.stop()['fingerprintRun'], 'record')
 
 
 class TimelineSlotTests(unittest.TestCase):
@@ -580,6 +623,32 @@ class TimelineSlotTests(unittest.TestCase):
         tl.decode = lambda raw: []
         game.u32s = lambda addrs: [0] * len(addrs)
         self.assertEqual(tl.read()['gaps'][0]['by'], 'fnv_profile frame')
+
+    def test_a_pause_that_fails_partway_restores_and_records_the_gap(self):
+        game = FakeGame()
+        d.Timeline(game).start(list(d.KINDS))
+        game.hook_list += [{'id': 900 + i, 'label': 'other%d' % i, 'target': '0x00401%03X' % i} for i in range(5)]
+        real, count = game.deep.remove, []
+
+        def flaky(hook_id):
+            count.append(hook_id)
+            if len(count) == 3:
+                raise HookError('LINK', 'pipe broke')
+            real(hook_id)
+        game.deep.remove = flaky
+        with self.assertRaises(HookError):
+            with d.TimelineYield(game, game.deep, 18, 'fnv_profile frame'):
+                pass
+        game.deep.remove = real
+        y = d.TimelineYield(game, game.deep, 18, 'x')
+        y.paused = game.timeline_state['gaps'][0]      # frame_profile calls __exit__ again in its finally: no-op
+        y.paused['restored'] = True
+        y.__exit__(None, None, None)
+        self.assertEqual(len(game.timeline_state['gaps']), 1)
+        self.assertEqual(sum(h['label'].startswith('tl.') for h in game.hook_list), 15)   # the two removed are back
+        gap = game.timeline_state['gaps'][0]
+        self.assertEqual(len(gap['kinds']), 2)
+        self.assertNotIn('notRestored', gap)
 
     def test_selftest_treats_our_own_hook_as_ok(self):
         game = FakeGame()
