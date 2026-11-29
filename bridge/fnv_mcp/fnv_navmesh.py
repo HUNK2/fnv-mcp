@@ -408,18 +408,27 @@ class NavmeshTools:
         return c
 
     def _engine_triangle(self, mesh, point):
-        """The engine's own answer for the triangle under point: FindTriangleForLocation (proven, read-only)."""
+        """The engine's own answer for the triangle under point: FindTriangleForLocation (proven, read-only).
+        Returns the triangle, None (the engine found none) or ('unavailable', why): the check did not run, so it says
+        nothing about the layout. The mesh pointer was read earlier in this call, so it is checked again just before
+        the call (its cell still lists it, its vtable is still a NavMesh), and the call runs guarded: a stale pointer
+        returns a fault instead of crashing the game."""
         try:
+            if mesh.cell and mesh.ptr not in cell_navmeshes(self.live, mesh.cell):
+                return 'unavailable', 'its cell no longer lists the navmesh (the cell unloaded or changed)'
+            cls = (self.live.rtti([mesh.ptr]).get(mesh.ptr) or {}).get('class')
+            if cls != 'NavMesh':
+                return 'unavailable', 'the navmesh pointer no longer has a NavMesh vtable (%s)' % cls
             buf = self.agent._buffer() + SCRATCH
             ops = [('wr', '%x' % buf, struct.pack('<3f', *point).hex()),
-                   ('call', '%x' % FIND_TRIANGLE, 'i', '%x' % mesh.ptr, '0', '%x' % buf, '0')]
+                   ('call', '%x' % FIND_TRIANGLE, 'ig', '%x' % mesh.ptr, '0', '%x' % buf, '0')]
             reply = self.live.link.batch(ops)[1]
-            if not reply.get('ok'):
-                return None
+            if not reply.get('ok') or reply.get('fault'):
+                return 'unavailable', 'the guarded call failed: %s' % (reply.get('fault') or reply.get('error'))
             tri = int(reply['eax'], 16) & 0xFFFF
             return None if tri == 0xFFFF else tri
-        except Exception:  # noqa: BLE001 - a cross-check only
-            return 'unavailable'
+        except Exception as e:  # noqa: BLE001 - a cross-check only
+            return 'unavailable', 'the call could not be made: %s' % e
 
     # ============================================================== navmesh (R6 + R34)
     def navmesh(self, position=None, ref=None, cell=None, radius=None, limit=50, offset=0):
@@ -456,6 +465,9 @@ class NavmeshTools:
         door = next((d for d, k in mesh.door_portals if k == tri), None)
         closed = next((f for f, k in mesh.closed_doors if k == tri), None)
         engine_tri = self._engine_triangle(mesh, point)
+        engine_why = engine_tri[1] if isinstance(engine_tri, tuple) else None
+        if engine_why:
+            engine_tri = None
         tri_out = {'index': tri, 'height': _r(hit['height'], 2), 'pointAbove': _r(hit['dz'], 2),
                    'vertices': [[_r(v) for v in mesh.vertex(k)] for k in t[:3] if mesh.vertex(k)],
                    'flags': '0x%08X' % t[6], 'flagNames': triangle_flags(t[6]), 'edges': edge_rows(mesh, tri),
@@ -478,8 +490,8 @@ class NavmeshTools:
                       % (mesh.form_id, tri, hit['height'], where, hit['dz']),
                       ' '.join(reasons) or 'The triangle is on an enabled navmesh.',
                       point=pt, navmesh=self._mesh_row(mesh, names), triangle=tri_out,
-                      engineTriangle=engine_tri, engineAgrees=(engine_tri == tri) if isinstance(engine_tri, int) or
-                      engine_tri is None else None,
+                      engineTriangle=engine_tri, engineAgrees=None if engine_why else engine_tri == tri,
+                      engineNote=('The engine cross-check did not run: %s.' % engine_why) if engine_why else None,
                       cover={'radius': radius, **page(cover, limit, offset)},
                       avoidNodes=avoid,
                       losMap=None,
@@ -568,7 +580,7 @@ class NavmeshTools:
         req = self.live.u32s([mover + MOVER_REQUEST])[0] if mover else 0
         if not req:
             return {'class': None, 'goal': None, 'note': 'no pathing request'}
-        raw = self.live.reads([(req, 0x40)])[0] or bytes(0x40)
+        raw = self.live.reads([(req, 0x5C)])[0] or bytes(0x5C)       # the goal is 12 bytes at +0x38
         goal = struct.unpack_from('<3f', raw, 0x34 + 4)
         none = all(not math.isfinite(v) or abs(v) >= 1e30 for v in goal)
         return {'class': (self.live.rtti([req]).get(req) or {}).get('class'),

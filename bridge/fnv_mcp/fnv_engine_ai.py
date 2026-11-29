@@ -648,7 +648,7 @@ class EngineAITools:
             out['mover'] = None
             out['why'] = ['The actor has no mover (not loaded in high or middle process).']
             out['uses'] = uses
-            return out
+            return {'verdict': out['why'][0], 'reason': None, **out}
         m = self.live.reads([(mover, 0x88)])[0]
         if m is None:
             raise LiveError('UNREADABLE', 'Cannot read the actor mover at 0x%08X' % mover)

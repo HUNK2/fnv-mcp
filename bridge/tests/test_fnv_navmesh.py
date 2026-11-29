@@ -15,6 +15,7 @@ from fnv_mcp.fnv_navmesh import NavmeshTools  # noqa: E402
 CELL, ARR, BUF, MESH, INFO, TES = 0x10000, 0x11000, 0x12000, 0x20000, 0x21000, 0x30000
 VERTS, TRIS, EDGES, PORTALS, CLOSED, AVOID, OMAP = 0x22000, 0x23000, 0x24000, 0x25000, 0x26000, 0x27000, 0x28000
 DOOR, OBST, OARR = 0x40000, 0x41000, 0x42000
+NPC, NPC_MOVER, NPC_REQUEST = 0x43000, 0x44000, 0x45000
 
 
 class Memory:
@@ -59,7 +60,8 @@ class Memory:
 
     def resolve(self, ref):
         return {'player': {'ptr': 0x50000, 'formId': '00000014'}, 'door': {'ptr': DOOR, 'formId': '0000D00D'},
-                'cell': {'ptr': CELL, 'formId': '0000CE11'}, 'crate': {'ptr': 0x60000, 'formId': '0000C8A7'}}[ref]
+                'cell': {'ptr': CELL, 'formId': '0000CE11'}, 'crate': {'ptr': 0x60000, 'formId': '0000C8A7'},
+                'npc': {'ptr': NPC, 'formId': '0000A11C'}}[ref]
 
     def _batch(self, ops):
         self.calls.append(ops)
@@ -93,6 +95,7 @@ def square_world(mem, interior=True, obstacles=False):
     struct.pack_into('<I', mesh, nm.NM_OBSTACLE_MAP, OMAP if obstacles else 0)
     struct.pack_into('<I', mesh, nm.NM_INFO, INFO)
     mem.put(MESH, mesh)
+    mem.classes[MESH] = 'NavMesh'
     mem.put(INFO, bytes(nm.INFO_SIZE))
     mem.put(VERTS, struct.pack('<12f', 0, 0, 10, 100, 0, 10, 100, 100, 10, 0, 100, 10))
     t0 = struct.pack('<6HI', 0, 1, 2, 0, 1, 0xFFFF, 0x1)            # edge 0 -> edge info 0, edge 1 -> triangle 1
@@ -168,6 +171,50 @@ class NavmeshAction(unittest.TestCase):
         self.assertEqual(out['engineTriangle'], 0)            # the fake engine answers triangle 0
         self.assertFalse(out['engineAgrees'])
         self.assertIn('engine', out['reason'])
+
+    def test_the_engine_cross_check_is_guarded(self):
+        mem = Memory()
+        square_world(mem)
+        tools(mem).navmesh(position=[20, 80, 15])
+        call = [op for ops in mem.calls if isinstance(ops, list) for op in ops if op[0] == 'call'][0]
+        self.assertEqual(call[1], '%x' % nm.FIND_TRIANGLE)
+        self.assertEqual(call[2], 'ig')                         # guarded: a stale pointer faults, not crashes
+
+    def test_a_faulted_cross_check_is_unknown_not_false(self):
+        mem = Memory()
+        square_world(mem)
+        mem.link.batch = lambda ops: [{'ok': True}, {'ok': False, 'fault': 'access violation'}]
+        out = tools(mem).navmesh(position=[20, 80, 15])
+        self.assertIsNone(out['engineAgrees'])
+        self.assertIsNone(out['engineTriangle'])
+        self.assertIn('access violation', out['engineNote'])
+
+    def test_a_stale_mesh_pointer_is_not_called(self):
+        mem = Memory()
+        square_world(mem)
+        mem.classes[MESH] = None                                # the vtable is no longer a NavMesh
+        out = tools(mem).navmesh(position=[20, 80, 15])
+        self.assertIsNone(out['engineAgrees'])
+        self.assertIn('vtable', out['engineNote'])
+        self.assertFalse([op for ops in mem.calls if isinstance(ops, list) for op in ops if op[0] == 'call'])
+
+    def test_an_npc_ref_with_a_pathing_request(self):
+        mem = Memory()
+        square_world(mem)
+        ref = bytearray(0x44)
+        struct.pack_into('<3f', ref, 0x30, 20, 80, 15)
+        struct.pack_into('<I', ref, 0x40, CELL)
+        mem.put(NPC, ref + bytes(0x190 - 0x44) + struct.pack('<I', NPC_MOVER))
+        mem.classes[NPC] = 'Character'
+        mem.put(NPC_MOVER, bytes(0x1C) + struct.pack('<I', NPC_REQUEST))
+        req = bytearray(0x5C)
+        struct.pack_into('<3f', req, 0x38, 300, 400, 12)        # the goal: 12 bytes at +0x38, past the old 0x40 read
+        mem.put(NPC_REQUEST, req)
+        mem.classes[NPC_REQUEST] = 'PathingRequestFlee'
+        out = tools(mem).navmesh(ref='npc')
+        self.assertTrue(out['verdict'].startswith('On navmesh 0001ABCD, triangle 1'))
+        self.assertEqual(out['actorRequest']['class'], 'PathingRequestFlee')
+        self.assertEqual(out['actorRequest']['goal'], [300, 400, 12])
 
     def test_no_navmesh_in_the_cell(self):
         mem = Memory()
