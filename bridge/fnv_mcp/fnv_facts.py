@@ -119,3 +119,98 @@ SCRIPT_BLOCKS = (
     'ScriptEffectStart', 'ScriptEffectFinish', 'ScriptEffectUpdate', 'OnPackageChange', 'OnLoad', 'OnMagicEffectHit',
     'OnSell', 'OnTrigger', 'OnStartCombat', 'OnTriggerEnter', 'OnTriggerLeave', 'OnActorEquip', 'OnActorUnequip',
     'OnReset', 'OnOpen', 'OnClose', 'OnGrab', 'OnRelease', 'OnDestructionStageChange', 'OnFire', 'OnNPCActivate')
+
+# Determinism and recording (fnv_wait_for settled, fnv_events timeline, fnv_replay verify, fnv_rng draws; task 3 of
+# the 2026-11-30 tool build). Each entry: its fnvsym proof status (proofs/verified.csv, read 2026-11-30), the decomp
+# evidence, and 'live': 'pending' until a check in the running game confirms it (docs/history/
+# livecheck-nt-determinism.md says which check settles which entry). An unproven function here is hooked (observed)
+# or read, never called.
+PENDING = 'pending'
+DETERMINISM_FACTS = {
+    # ---- the random number generator (fnv_rng draws, fnv_replay verify)
+    'MersenneTwister::GetRandomUInt': {
+        'address': 0x00AA5230, 'proof': 'decomp name (not in verified.csv)', 'live': PENDING,
+        'evidence': 'bscore/bsrandom.cpp: the only code that advances mti and regenerates mt[] (its mag01 table '
+                    'DAT_011ac3b0 is used nowhere else in the decomp); bound 0 returns 0 without a draw'},
+    'MersenneTwister.mti': {'offset': 0x9C8, 'live': 'checked (fnv_rng reads and seeds it)',
+                            'evidence': 'bscore/bsrandom.h: m_uiSeed, m_uiLastValue, mt[624], mti'},
+    'BSRandom::QInstance': {'address': 0x00476C00, 'proof': 'proven', 'live': 'checked (fnv_rng)',
+                            'evidence': 'bscore/bsrandom.inl: function-local static generator'},
+    'second MersenneTwister pointer': {
+        'address': 0x011C57F8, 'proof': 'decomp only', 'live': PENDING,
+        'evidence': 'bscore/bsrandom.inl 0x0049FEF0: a second generator made with new MersenneTwister; it draws '
+                    'through the same 0x00AA5230 with another this'},
+    'RNG helpers that reach 0x00AA5230': {
+        'live': PENDING,
+        'evidence': 'engine map call graph: GetRandomUInt() 0x00476BE0 (probable) calls it with bound 0xFFFFFFFF; '
+                    'Float 0x00476B90 and Float0To1 0x004DFF60 (both probable) call 0x00476BE0; RandomFloat '
+                    '0x00476B70, RandomFloat0To1 0x005C5420, RandomBoolean 0x004DFF00 and Bool 0x004DFF20 go through '
+                    'them; BSRandom::Int 0x00944480 (proven) calls it directly, GetRandomNumberInRange 0x00944460 '
+                    'through Int. No inlined copy found'},
+    'CRT rand users (not the Mersenne Twister)': {
+        'live': PENDING,
+        'evidence': 'the decomp calls the C runtime rand() in 19 files, among them the dialogue response choice '
+                    '0x0061B440 (fallout_shared/testopic.cpp), the interface 0x00C5D320, particles and audio: those '
+                    'draws are not counted by a hook on 0x00AA5230 and fnv_rng seed does not reset them'},
+    # ---- run fingerprint (fnv_replay verify)
+    'ProcessLists': {'address': 0x011E0E80, 'live': 'checked (fnv_memory heap counts)',
+                     'evidence': 'MobileObjectProcessArray at +0x04 (decomp processlists_ProcessArray.h, static '
+                                 'asserts): head indices +0x14, tail indices +0x24; level 0 = high '
+                                 '(CountHighActors 0x0096BC50 proven)'},
+    'ProcessLists object array': {'offset': 0x08, 'live': PENDING,
+                                  'evidence': 'NiTPrimitiveArray m_pBase at +0x04 of the array at ProcessLists+0x04'},
+    'TESObjectREFR.position': {'offset': 0x30, 'live': 'checked (fnv_sampling player.x/y/z)',
+                               'evidence': 'decomp TESObjectREFR m_kData.kLocation'},
+    'Calendar globals': {'address': 0x011DE7B8, 'live': 'checked (fnv_time calendar)',
+                         'evidence': 'TESGlobal* Year, Month, Day, Hour, DaysPassed, TimeScale; value at +0x24'},
+    # ---- settled (fnv_wait_for settled)
+    'IOManager in-flight count': {'address': 0x01202D98, 'offset': 0x18, 'live': PENDING,
+                                  'evidence': 'research note used by fnv_asset queue (not proven): 0 when idle'},
+    'ModelLoader queued reference map': {
+        'address': 0x011C3B3C, 'offset': 0x08, 'live': PENDING,
+        'evidence': 'decomp magicmodelhiteffect_types_ModelLoader.h m_pQueuedReferenceMap +0x08 (QueueReference '
+                    '0x00444850, proven, adds to it); its item count at +0x3C of the map is a guess (an '
+                    'IncrementCount copy at 0x0089F560 keeps m_uiItemCount after 15 words), so settled reports it '
+                    'and does not wait on it'},
+    'TESObjectCELL.state': {'offset': 0x26, 'live': 'checked (fnv_cell_grid)',
+                            'evidence': 'TESObjectCELL::GetState 0x00450FD0 (proven); 6 attached'},
+    'TESObjectREFR::Get3D': {'vtableSlot': 116, 'address': 0x0043FCD0, 'proof': 'proven', 'live': PENDING,
+                             'evidence': 'verified.csv: own implementation in slot 116; PlayerCharacter overrides it '
+                                         '(0x00950B60, proven); settled calls the slot of each reference'},
+    'loading flag and menu mode': {'address': 0x011DA0C0, 'live': 'checked (fnv_wait_for loaded)',
+                                   'evidence': 'fnv_time LOADED_TEXT'},
+    'Havok simulation island active flag': {'live': 'not built',
+                                            'evidence': 'class proven, offset unknown: settled does not test physics'},
+    # ---- timeline hooks (fnv_events timeline); argument meaning from the decomp signatures
+    'Cmd_SetStage_Execute': {'address': 0x005C7140, 'proof': 'proven', 'live': PENDING,
+                             'evidence': 'command args (params, data, this, container, script, locals, result, '
+                                         'offset*): script = arg4, offset = *arg7'},
+    'TESQuest::SetStage': {'address': 0x0060D510, 'proof': 'probable (the decomp calls it IsStageComplete)',
+                           'live': PENDING, 'evidence': 'fallout_shared/tesquest.cpp: finds the stage, enables the '
+                           'quest, raises the current stage, MarkDone; observed only'},
+    'TESQuest::SetEnabled': {'address': 0x0060C9C0, 'proof': 'proven', 'live': PENDING},
+    'TESQuest::SetCompleted': {'address': 0x0060CA30, 'proof': 'proven', 'live': PENDING},
+    'TESQuest::SetFailed': {'address': 0x0060CAF0, 'proof': 'proven', 'live': PENDING},
+    'TESObjectREFR::Activate': {'address': 0x00573170, 'proof': 'proven', 'live': PENDING,
+                                'evidence': 'this = activated reference, arg0 = activator'},
+    'BaseProcess::SetCurrentPackageAndTarget': {'address': 0x008D08B0, 'proof': 'class proven (decomp name)',
+                                                'live': PENDING, 'evidence': 'this = process, arg0 package, '
+                                                'arg1 target; observed only'},
+    'CombatController::CombatController': {'address': 0x0097D3A0, 'proof': 'proven', 'live': PENDING,
+                                           'evidence': 'arg0 actor, arg2 package'},
+    'CombatController::StopCombat': {'address': 0x0097F4D0, 'proof': 'proven', 'live': PENDING},
+    'CombatController::SetTarget': {'address': 0x00980830, 'proof': 'proven', 'live': PENDING,
+                                    'evidence': 'arg0 target; attacker at controller +0xBC (fnv_combat layout)'},
+    'Actor::Kill': {'address': 0x0089D900, 'proof': 'probable', 'live': PENDING,
+                    'evidence': 'this = actor, arg0 = killer; observed only'},
+    'TESObjectCELL::AttachToWorld': {'address': 0x00552970, 'proof': 'proven', 'live': PENDING},
+    'TESObjectCELL::Detach': {'address': 0x00552BD0, 'proof': 'proven', 'live': PENDING},
+    'Actor::InitiateDialogue': {'address': 0x008B2170, 'proof': 'proven', 'live': PENDING,
+                                'evidence': 'this = speaker, arg0 = the other actor'},
+    'TESObjectREFR::SetParentCell': {'address': 0x00575BB0, 'proof': 'proven', 'live': PENDING,
+                                     'evidence': 'virtual (slot 138); the player overrides it (0x0094CAE0), so the '
+                                                 'hook misses the player; called for every reference a cell loads, '
+                                                 'so it is off by default'},
+    'hook cost per recorded call': {'live': PENDING, 'evidence': 'fnv_script_profile notes about a microsecond per '
+                                    'hooked call; the timeline uses 2 microseconds as its bound'},
+}
