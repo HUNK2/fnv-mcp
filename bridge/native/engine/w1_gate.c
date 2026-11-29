@@ -165,7 +165,8 @@ static void gate_park(void) {
             serve_request(request); /* may open the gate again (step, until, hold off) */
             continue;
         }
-        ULONGLONG idle = GetTickCount64() - TICK_GET(last_contact), limit = gate_timeout;
+        ULONGLONG now = GetTickCount64(), contact = TICK_GET(last_contact), limit = gate_timeout;
+        ULONGLONG idle = now > contact ? now - contact : 0; /* (BUG-155) contact may be newer than now: no wrap */
         if (idle >= limit) {
             gate_deadman();
             return;
@@ -237,12 +238,12 @@ static void op_until(int argc, char **argv) {
 }
 /* gate: the state of the gate. */
 static void op_gate(int argc, char **argv) {
-    ULONGLONG now = GetTickCount64();
+    ULONGLONG now = GetTickCount64(), contact = TICK_GET(last_contact);
     (void)argv;
     if (argc != 1) return fail("bad_arguments");
     emit("{\"held\":%s,\"clockPausedByUs\":%s,\"timeout\":%u,\"msSinceContact\":%llu,\"stepLeft\":%ld,\"untilPred\":",
          gate_held ? "true" : "false", gate_clock_paused ? "true" : "false", (unsigned)gate_timeout,
-         now - TICK_GET(last_contact), (long)step_left);
+         now > contact ? now - contact : 0ULL, (long)step_left);
     if (suspend_kind == SUSP_UNTIL) emit("%d", until_pred);
     else emit("null");
     emit("}");

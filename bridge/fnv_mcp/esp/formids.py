@@ -176,10 +176,16 @@ class Resolver:
                 rtype = self.own_types.get(edid)
             else:
                 hits = [h for h in self.index.lookup(ref[1:]) if self.index.masters[h[0]].lower() in self._masters_lower]
-                rtype = max(hits, key=lambda h: h[0])[1] if hits else None
+                rtype = max(hits, key=self._rank)[1] if hits else None
         return form, rtype
 
+    def _rank(self, hit):
+        """The hit's master position in OUR master list (load order), not the order the index files were added."""
+        return self._masters_lower.index(self.index.masters[hit[0]].lower())
+
     def resolve(self, ref, expect_types=None):
+        if isinstance(ref, bool):
+            raise FormIdError('reference must be "@EditorID" or an 8-digit FormID: %r' % (ref,))
         if isinstance(ref, int):
             ref = '%08X' % ref
         if not isinstance(ref, str) or not ref:
@@ -200,11 +206,14 @@ class Resolver:
             if not hits:
                 raise FormIdError('unresolved reference %s (not in this plugin or indexed masters %s)'
                                   % (ref, ', '.join(self.index.masters) or 'none'))
-            # Later masters override earlier ones for the same EditorID.
-            if len({h[2] & 0xFFFFFF for h in hits}) > 1 and len({h[0] for h in hits}) == 1:
+            # Later masters (in our MAST list) override earlier ones for the same EditorID; two different records
+            # of that EditorID inside the winning master are ambiguous.
+            top = max(self._rank(h) for h in hits)
+            hits = [h for h in hits if self._rank(h) == top]
+            if len({h[2] & 0xFFFFFF for h in hits}) > 1:
                 raise FormIdError('ambiguous reference %s: %s' % (
                     ref, ', '.join('%s %08X' % (h[1], h[2]) for h in hits)))
-            pos, _type, form, *_ = max(hits, key=lambda h: h[0])
+            pos, _type, form, *_ = hits[0]
             return self._from_master(self.index.masters[pos], form)
         if not HEX8.match(ref):
             raise FormIdError('reference must be "@EditorID" or an 8-digit FormID: %r' % ref)

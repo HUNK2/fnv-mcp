@@ -99,8 +99,12 @@ def normalized_result(text):
 
 
 def condition(c, resolve, where):
+    if not isinstance(c, dict):
+        raise SpecError(where, 'a condition is an object such as {"function": "GetStage", "param1": "@Quest"}')
     fname = c.get('function')
-    if isinstance(fname, int):
+    if isinstance(fname, int) and not isinstance(fname, bool):
+        if not 0 <= fname <= 0xFFFF:
+            raise SpecError(where + '.function', 'a function index from 0 to 65535')
         index, key = fname, None
     else:
         key = str(fname or '').lower()
@@ -118,14 +122,28 @@ def condition(c, resolve, where):
             return 0
         if isinstance(value, str) and (value.startswith('@') or form):
             return resolve(value, where)
-        return int(value)
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+            raise SpecError(where, 'a condition parameter is a number or "@EditorID"')
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            raise SpecError(where, 'a condition parameter is a number or "@EditorID", not %r' % (value,)) from None
+        if not -0x80000000 <= number <= 0xFFFFFFFF:
+            raise SpecError(where, 'a condition parameter fits 32 bits (got %d)' % number)
+        return number & 0xFFFFFFFF
     p1 = param(c.get('param1'), key in FORM_PARAM1)
     p2 = param(c.get('param2'), False)
     run_on = RUN_ON.get(c.get('run_on', 'subject'))
     if run_on is None:
         raise SpecError(where + '.run_on', 'one of %s' % ', '.join(RUN_ON))
     ref = resolve(c['reference'], where) if c.get('reference') else 0
-    return struct.pack('<B3sfH2sIIII', ctype, b'\0' * 3, float(c.get('value', 1)), index, b'\0' * 2, p1, p2, run_on, ref)
+    try:
+        value = float(c.get('value', 1))
+        if isinstance(c.get('value'), bool) or abs(value) > 3.4028234663852886e38:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise SpecError(where + '.value', 'a number that fits a 32-bit float') from None
+    return struct.pack('<B3sfH2sIIII', ctype, b'\0' * 3, float(value), index, b'\0' * 2, p1, p2, run_on, ref)
 
 
 def build_line(form_id, topic, line, resolve, where, cache=None, apply_fields=None):
@@ -136,6 +154,8 @@ def build_line(form_id, topic, line, resolve, where, cache=None, apply_fields=No
     subs = [Subrecord('DATA', struct.pack('<BBH', 0, int(line.get('speaker_next', 0)), flags)),
             Subrecord('QSTI', struct.pack('<I', resolve(line['quest'], where + '.quest')))]
     responses = line.get('responses') or []
+    if not isinstance(responses, list):
+        raise SpecError(where + '.responses', 'a list of lines of text or {"text": ...}')
     if not responses:
         raise SpecError(where + '.responses', 'a line needs at least one response')
     for n, resp in enumerate(responses, 1):
@@ -147,9 +167,12 @@ def build_line(form_id, topic, line, resolve, where, cache=None, apply_fields=No
         subs += [Subrecord('TRDT', struct.pack('<Ii4sB3sIB3s', emotion, int(resp.get('value', 50)), b'\0' * 4, n,
                                                b'\0' * 3, 0, 1, b'\0' * 3)),
                  Subrecord('NAM1', record_text(resp.get('text'), '%s.responses[%d].text' % (where, n), 65535)), Subrecord('NAM2', b'\0'), Subrecord('NAM3', b'\0')]
-    for i, c in enumerate(line.get('conditions', [])):
+    conditions, choices = line.get('conditions', []), line.get('choices', [])
+    if not isinstance(conditions, list) or not isinstance(choices, list):
+        raise SpecError(where, '"conditions" and "choices" are lists')
+    for i, c in enumerate(conditions):
         subs.append(Subrecord('CTDA', condition(c, resolve, '%s.conditions[%d]' % (where, i))))
-    for choice in line.get('choices', []):
+    for choice in choices:
         subs.append(Subrecord('TCLT', struct.pack('<I', resolve(choice, where + '.choices'))))
     subs += [Subrecord('SCHR', EMPTY_SCHR), Subrecord('NEXT', b'')]
     compiled = True

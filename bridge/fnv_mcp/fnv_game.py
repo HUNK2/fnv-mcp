@@ -694,7 +694,16 @@ class Game:
                 raise GameError('MO2_MISSING', 'ModOrganizer.exe not found in %s' % self.mo2_root)
         else:
             self.direct_program()
-        return self._launch(start, timeout, kind, value, layout, retry_hang=retry_hang)
+        try:
+            return self._launch(start, timeout, kind, value, layout, retry_hang=retry_hang)
+        except BaseException:
+            try:
+                if not game_processes():        # the launch failed and no game runs: let the display sleep again
+                    from . import fnv_display
+                    fnv_display.release()
+            except Exception:  # noqa: BLE001 - cleanup only
+                pass
+            raise
 
     def hang_seconds(self):
         """hang_after() for this project: fnv.startup_hang_seconds replaces the floor, and 0 turns the early end off."""
@@ -737,7 +746,8 @@ class Game:
             # End only the process this launch started, then start once more: the game's own start woke the
             # display, so the second start draws (measured 12.4 s, 2026-11-17).
             terminate(pid)
-            self._exited(pid, 10)
+            if not self._exited(pid, 10):       # a second start beside the hung process would be a second game
+                raise self._hung_error(checks, hung, retried=False, timeline=timeline) from None
             self.forget_process()
             self.link.close()
             if not direct:
@@ -1174,7 +1184,7 @@ class Game:
                 steps.append('qqq')
             except LinkError as e:
                 steps.append('qqq failed: %s' % e)
-        if self._exited(pid, timeout / 2):
+        if 'qqq' in steps and self._exited(pid, timeout / 2):     # no wait, no "console", when qqq was never sent
             return self._quit_result(pid, steps, 'console')
         steps.append('WM_CLOSE x%d' % post_close(pid))
         if self._exited(pid, timeout / 2):
@@ -1311,14 +1321,16 @@ class Game:
         target = layout.data_dir / source.name
         stamp = time.strftime('%Y%m%d-%H%M%S')
         backup = None
-        if target.exists():
-            if target.read_bytes() == source.read_bytes():
-                return {'installed': True, 'unchanged': True, 'target': str(target), 'install': 'direct'}
+        # The same bytes are not copied again, but the plugin is still listed in plugins.txt: one taken out of the
+        # list since would otherwise stay off while this reports it installed.
+        unchanged = target.exists() and target.read_bytes() == source.read_bytes()
+        if target.exists() and not unchanged:
             backup = self.state / 'install-backups' / ('%d-%s' % (time.time(), source.name))
             backup.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(target, backup)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+        if not unchanged:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
         lists_backup = self.state / 'plugin-lists-backups' / stamp
         added = []
         from .fnv_state import locked
@@ -1333,12 +1345,13 @@ class Game:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 atomic_write(path, '\n'.join(lines) + '\n')
                 added.append(str(path))
-        return {'installed': True, 'unchanged': False, 'target': str(target), 'install': 'direct',
+        return {'installed': True, 'unchanged': unchanged, 'target': str(target), 'install': 'direct',
                 'backup': str(backup) if backup else None, 'addedTo': added, 'listsBackup': str(lists_backup)}
 
     def logs(self, sources=None, since='last', max_lines=200):
         cursor_path = self.state / 'log-cursors.json'
         cursors = read_json(cursor_path, {})
+        touched = {}
         out = {}
         for name, path in self.log_paths().items():
             if sources and name not in sources:
@@ -1368,8 +1381,8 @@ class Game:
             lines = data[start:].decode('utf-8', errors='replace').splitlines()
             out[name] = {'path': str(path), 'from': start, 'size': len(data), 'lines': lines[-max_lines:] if max_lines > 0 else [],     # bug hunt 2026-11-18: [-0:] was every line
                          'truncated': len(lines) > max_lines, 'reset': since == 'last' and start == 0 and bool(previous)}
-            cursors[key] = {'size': len(data), 'mtime': path.stat().st_mtime}
-        mine = {k: v for k, v in cursors.items() if k in {str(p) for p in self.log_paths().values()}}
+            cursors[key] = touched[key] = {'size': len(data), 'mtime': path.stat().st_mtime}
+        mine = touched      # only the cursors read here: a stale snapshot of the others must not overwrite a concurrent update
         update_json(cursor_path, lambda stored: stored.update(mine), {}, indent=2)
         return out
 

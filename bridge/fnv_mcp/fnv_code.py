@@ -51,6 +51,13 @@ WRITABLE = 0x80000000
 ORIG_RE = re.compile(r'^(?:_|\?)?fnv_orig_([0-9A-Fa-f]{8})(?:@.*)?$')   # C name, or C++ mangled (block scope)
 EXE_RDATA = (0x01000000, 0x01200000)       # read-only data of FalloutNV.exe (vtables); scanned for short swaps
 SHADOW_ARGS = 8
+PATCH_CHUNK = 2048         # bytes per `code patch` call (the companion's limit is 4,096)
+
+
+def _rel32(value):
+    """A rel32 operand: the 32-bit wrap of the distance (the exe is 32-bit, so a block above 2 GB under the 4 GB
+    patch still reaches the code by wrapping)."""
+    return struct.pack('<i', (value + 2 ** 31) % 2 ** 32 - 2 ** 31)
 
 
 class CodeTools:
@@ -73,6 +80,8 @@ class CodeTools:
         if game != self._swaps_game:
             self._swaps_game = game
             self._swaps = {}
+            self.placed = {}                        # blocks and trampolines of the earlier process are gone
+            self.__dict__['_trampolines'] = {}
             data = read_json(self.work / 'swaps.json', {})
             stored = GameIdentity.parse(data.get('game'))
             if game and stored and stored.same_game(GameIdentity.parse(game)):
@@ -386,7 +395,7 @@ class CodeTools:
         if cached:
             return cached
         raw = self.live.reads([(target, 24)])[0]
-        if address_swapped := self.swaps.get(target):
+        if (address_swapped := self.swaps.get(target)) and address_swapped.get('old'):
             raw = bytes.fromhex(address_swapped['old']) + raw[5:]
         stolen, relocs = decode_prologue(raw)
         out = self.live.link.one('code', 'alloc', word(stolen + 16))
@@ -397,9 +406,12 @@ class CodeTools:
         for at in relocs:                          # rel32 operands: same target from the new place
             rel = struct.unpack_from('<i', body, at)[0]
             dest = target + at + 4 + rel
-            struct.pack_into('<i', body, at, dest - (tramp + at + 4))
-        body += b'\xE9' + struct.pack('<i', (target + stolen) - (tramp + stolen + 5))
-        self.live.link.one('code', 'patch', word(tramp), bytes(body).hex())
+            struct.pack_into('<i', body, at, _rel32(dest - (tramp + at + 4)))
+        body += b'\xE9' + _rel32((target + stolen) - (tramp + stolen + 5))
+        wrote = self.live.link.one('code', 'patch', word(tramp), bytes(body).hex())
+        if not wrote.get('ok'):
+            self.live.link.one('code', 'free', word(tramp))
+            raise ConvError('WRITE_FAILED', 'Could not write the trampoline (%s).' % wrote.get('error'))
         self.__dict__.setdefault('_trampolines', {})[target] = tramp
         return tramp
 
@@ -408,11 +420,19 @@ class CodeTools:
         if not out.get('ok'):
             raise ConvError('ALLOC_FAILED', 'The companion could not allocate code memory (%s).' % out.get('error'))
         base = int(out['address'], 16)
-        trampolines = {r['orig']: self._trampoline(r['orig']) for r in link['relocs'] if 'orig' in r}
-        code = self._final(link, base, trampolines)
-        wrote = self.live.link.one('code', 'patch', word(base), code.hex())
-        if not wrote.get('ok'):
-            raise ConvError('WRITE_FAILED', 'Could not write the code (%s).' % wrote.get('error'))
+        try:
+            trampolines = {r['orig']: self._trampoline(r['orig']) for r in link['relocs'] if 'orig' in r}
+            code = self._final(link, base, trampolines)
+            for at in range(0, len(code), PATCH_CHUNK):       # the companion takes at most 4,096 bytes per patch
+                wrote = self.live.link.one('code', 'patch', word(base + at), code[at:at + PATCH_CHUNK].hex())
+                if not wrote.get('ok'):
+                    raise ConvError('WRITE_FAILED', 'Could not write the code (%s).' % wrote.get('error'))
+        except Exception:
+            try:
+                self.live.link.one('code', 'free', word(base))     # do not keep the block (64 at most)
+            except Exception:  # noqa: BLE001 - the original error is what the caller needs
+                pass
+            raise
         return base
 
     def swap(self, function):
@@ -423,6 +443,16 @@ class CodeTools:
         link = self._linked(address)
         self.live.changing('code swap')
         base = self.placed.pop(address, None) or self._place(address, link)
+        try:
+            return self._swap_block(function, address, spec, link, base)
+        except Exception:
+            try:        # nothing redirects to the block (a failed redirect puts its own patches back): give it back
+                self.live.link.one('code', 'free', word(base))
+            except Exception:  # noqa: BLE001 - the original error is what the caller needs
+                pass
+            raise
+
+    def _swap_block(self, function, address, spec, link, base):
         meta = self._meta(address)
         if int(spec['size']) < 5:
             sites = self._redirect_sites(address, base)
@@ -440,7 +470,7 @@ class CodeTools:
                            'still reaches the original.', blob='0x%08X' % base, sites=[
                                {'at': '0x%08X' % x['at'], 'kind': x['kind']} for x in sites][:50],
                            notes=self._notes(spec), diff=self._diff(meta))
-        jump = b'\xE9' + struct.pack('<i', base - (address + 5))
+        jump = b'\xE9' + _rel32(base - (address + 5))
         out = self.live.link.one('code', 'patch', word(address), jump.hex())
         if not out.get('ok'):
             raise ConvError('WRITE_FAILED', 'Could not redirect the entry (%s).' % out.get('error'))
@@ -482,7 +512,7 @@ class CodeTools:
             code = self.live.reads([(a, size)])[0] or b''
             for i in range(len(code) - 4):
                 if code[i] == 0xE8 and a + i + 5 + struct.unpack_from('<i', code, i + 1)[0] == address:
-                    rel = struct.pack('<i', base - (a + i + 5))
+                    rel = _rel32(base - (a + i + 5))
                     out = self.live.link.one('code', 'patch', word(a + i + 1), rel.hex())
                     if out.get('ok'):
                         sites.append({'at': a + i + 1, 'kind': 'call', 'old': out['old']})
@@ -617,12 +647,22 @@ class CodeTools:
             seen.add(key)
             typed = [{'type': 'int', 'value': a} for a in args]
             new = self.live.engine_call('0x%08X' % base, this, typed, returns, conv, True)
-            old_value = r[8] if returns != 'float' else None
+            fp = returns in ('float', 'double')
+            old_value = r[8] if not fp else None
             new_value = new.get('result')
-            if returns == 'float':
+            if fp:
                 old = self.live.engine_call('0x%08X' % address, this, typed, returns, conv, True)
                 old_value = old.get('result')
-            match = old_value == new_value if returns == 'float' else (int(new_value or 0) & 0xFFFFFFFF) == old_value
+            if fp:
+                match = old_value == new_value
+            else:       # compare the raw eax (the result may be a '0x..' string or a bool); a bool is one byte
+                mask = 0xFF if returns == 'bool' else 0xFFFFFFFF
+                if new.get('eax') is not None:
+                    raw = int(new['eax'], 16)      # the companion's eax is hex text
+                else:
+                    raw = new_value
+                    raw = int(raw, 0) if isinstance(raw, str) else int(raw or 0)
+                match = (raw & mask) == (old_value & mask)
             same += bool(match)
             if not match:
                 rows.append({'args': ['0x%08X' % a for a in args], 'this': this,
@@ -659,7 +699,7 @@ class CodeTools:
                             % (function, int(spec['size'])))
         link = self._linked(address)
         original = self.live.reads([(address, int(spec['size']))])[0]
-        if address in self.swaps and original is not None:
+        if self.swaps.get(address, {}).get('old') and original is not None:
             original = bytes.fromhex(self.swaps[address]['old']) + original[5:]
         patch = {'target': '0x%08X' % address, 'function': function, 'gameBuild': '1.4.0.525',
                  'expectedSha256': hashlib.sha256(original or b'').hexdigest(), 'expectedSize': int(spec['size']),
@@ -703,6 +743,7 @@ static const unsigned char code[] = {%s};
 static const unsigned char expect[] = {%s};
 typedef struct { unsigned offset, rel32; unsigned value, in_blob; } Reloc;
 static const Reloc relocs[] = {%s};
+#define NRELOCS %d
 #define TARGET 0x%08Xu
 
 FNVMCP_EXPORT int fnvmcp_module_init(const FnvmcpApi *api) {
@@ -716,7 +757,7 @@ FNVMCP_EXPORT int fnvmcp_module_init(const FnvmcpApi *api) {
     blob = (unsigned char *)api->alloc(sizeof(code));
     if (!blob) return 1;
     memcpy(blob, code, sizeof(code));
-    for (unsigned i = 0; i < sizeof(relocs) / sizeof(relocs[0]); i++) {
+    for (unsigned i = 0; i < NRELOCS; i++) {
         const Reloc *r = &relocs[i];
         unsigned target = r->in_blob ? (unsigned)(unsigned long)blob + r->value : r->value;
         unsigned field = r->rel32 ? target - ((unsigned)(unsigned long)blob + r->offset + 4) : target;
@@ -731,7 +772,7 @@ FNVMCP_EXPORT int fnvmcp_module_init(const FnvmcpApi *api) {
     api->log("patch 0x%%08X applied (%%u bytes)", TARGET, (unsigned)sizeof(code));
     return 0;
 }
-""" % (carray(code), carray(expect), ', '.join(rows) or '{0, 0, 0, 0}', address)
+""" % (carray(code), carray(expect), ', '.join(rows) or '{0, 0, 0, 0}', len(rows), address)
 
     def run(self, action, **a):
         f = a.get('function')

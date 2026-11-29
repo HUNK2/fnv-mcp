@@ -8,7 +8,7 @@
 /* ebp and resume must stay the first two fields: the assembly writes them. */
 typedef struct { uint32_t ebp, resume, thread; volatile LONG faulted; DWORD code; uint32_t address, access, target; } GuardFrame;
 static GuardFrame *guard_stack[GUARD_MAX];
-static unsigned guard_depth;
+static volatile unsigned guard_depth;
 static const char *guard_access_names[] = {"read", "write", "execute", "unknown"};
 
 /* Same as fnvmcp_invoke, plus: saves ebp and the resume address (the label before the epilogue) in guard, and
@@ -78,7 +78,8 @@ static uint32_t seh_head(void) {
 /* True while this thread is inside a guarded call (on_exception then writes no crash-context file: a fault the
  * engine's own handlers or the guard's SEH record take is not a crash). */
 static bool guard_on_this_thread(void) {
-    return guard_depth && guard_stack[guard_depth - 1]->thread == GetCurrentThreadId();
+    unsigned depth = guard_depth; /* (BUG-152) read once: another thread's guard may pop meanwhile */
+    return depth && depth <= GUARD_MAX && guard_stack[depth - 1] && guard_stack[depth - 1]->thread == GetCurrentThreadId();
 }
 /* Moves the faulting CONTEXT to the guard's resume label. */
 static void guard_redirect(GuardFrame *g, EXCEPTION_RECORD *rec, CONTEXT *c) {
@@ -108,8 +109,10 @@ static void guard_redirect(GuardFrame *g, EXCEPTION_RECORD *rec, CONTEXT *c) {
  * engine code inside the call has its own SEH frames (newer than the guard's record), they get the fault first
  * (it may be one they handle, as probe reads do); the guard's SEH record catches it if none of them does. */
 static LONG CALLBACK on_guard(EXCEPTION_POINTERS *e) {
-    if (!guard_depth) return EXCEPTION_CONTINUE_SEARCH;
-    GuardFrame *g = guard_stack[guard_depth - 1];
+    unsigned depth = guard_depth; /* (BUG-152) read once: another thread's guard may pop meanwhile */
+    if (!depth || depth > GUARD_MAX) return EXCEPTION_CONTINUE_SEARCH;
+    GuardFrame *g = guard_stack[depth - 1];
+    if (!g) return EXCEPTION_CONTINUE_SEARCH;
     DWORD code = e->ExceptionRecord->ExceptionCode;
     if (g->thread != GetCurrentThreadId() || !guard_catches(code)) return EXCEPTION_CONTINUE_SEARCH;
     if (seh_head() != g->ebp - 20) return EXCEPTION_CONTINUE_SEARCH;
@@ -118,7 +121,18 @@ static LONG CALLBACK on_guard(EXCEPTION_POINTERS *e) {
 }
 EXCEPTION_DISPOSITION __cdecl fnvmcp_guard_seh(EXCEPTION_RECORD *record, void *frame, CONTEXT *context, void *dispatch) {
     (void)dispatch;
-    if (record->ExceptionFlags & 0x6) return ExceptionContinueSearch; /* unwinding */
+    if (record->ExceptionFlags & 0x6) { /* unwinding */
+        /* (BUG-152) an exception the engine call did not handle is caught by an outer frame: guard_invoke never
+         * runs its pop, so this guard (and any newer one) leaves the stack here */
+        for (unsigned k = guard_depth; k-- > 0;) {
+            GuardFrame *g = guard_stack[k];
+            if (g && g->thread == GetCurrentThreadId() && g->ebp - 20 == (uint32_t)(uintptr_t)frame) {
+                guard_depth = k;
+                break;
+            }
+        }
+        return ExceptionContinueSearch;
+    }
     for (unsigned k = guard_depth; k-- > 0;) {
         GuardFrame *g = guard_stack[k];
         if (g->thread != GetCurrentThreadId() || g->ebp - 20 != (uint32_t)(uintptr_t)frame) continue;

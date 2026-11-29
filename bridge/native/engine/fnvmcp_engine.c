@@ -1382,7 +1382,16 @@ static bool probe_build(uint32_t i, const unsigned char *record) {
     if (p->mode > 2 || nrel > 3 || (p->mode == 0 && (p->stolen < 5 || p->stolen > 16)) ||
         (p->mode == 2 && (p->stolen < 1 || p->stolen > 15)))
         return false;
-    if (p->mode != 1 && !read_bytes(p->target, p->original, p->stolen)) return false;
+    if (p->mode != 1) {
+        /* (BUG-151) never save another patch's bytes (a live 0xCC, a hook jump) as the original: they would be copied
+         * into the trampoline; an armed coverage byte is put back first, like a hook does */
+        if (isite_in(p->target, p->stolen) || hook_range(p->target, p->stolen) ||
+            code_patch_range(p->target, p->stolen))
+            return false;
+        if (cov_in_flight(p->target, p->stolen)) return false;
+        cov_release_range(p->target, p->stolen);
+        if (!read_bytes(p->target, p->original, p->stolen)) return false;
+    }
     p->stub = probe_code + (size_t)i * PROBE_STUB;
     p->tramp = p->stub + PROBE_TRAMP;
     unsigned char *c = p->stub, *t = p->tramp;
@@ -1734,7 +1743,7 @@ static void probe_arm(void) {
     for (uint32_t i = 0; i < probe_used; i++) {
         Probe *p = &probes[i];
         if (p->mode == 2 && (p->state == PROBE_STAGED || p->state == PROBE_DISARMED)) {
-            if (probe_thread_inside(p->target, p->target + p->stolen)) { busy++; continue; }
+            if (probe_thread_inside(p->target, p->target + p->stolen) || cov_in_flight(p->target, p->stolen)) { busy++; continue; }
             if (memcmp((const void *)(uintptr_t)p->target, p->original, p->stolen)) { p->state = PROBE_CHANGED; changed++; continue; }
             if (!probe_writable(p->target, 1)) { unwritable++; continue; }
             *(unsigned char *)(uintptr_t)p->target = 0xCC;
@@ -1743,7 +1752,7 @@ static void probe_arm(void) {
             continue;
         }
         if (p->mode != 0 || (p->state != PROBE_STAGED && p->state != PROBE_DISARMED)) continue;
-        if (probe_thread_inside(p->target, p->target + p->stolen)) { busy++; continue; }
+        if (probe_thread_inside(p->target, p->target + p->stolen) || cov_in_flight(p->target, p->stolen)) { busy++; continue; }
         if (memcmp((const void *)(uintptr_t)p->target, p->original, p->stolen)) { p->state = PROBE_CHANGED; changed++; continue; }
         if (!probe_writable(p->target, p->stolen)) { unwritable++; continue; }
         unsigned char *code = (unsigned char *)(uintptr_t)p->target;
@@ -1808,6 +1817,9 @@ static void probe_disarm(void) {
         if (probes[s->probe].mode == 1) probes[s->probe].state = PROBE_DISARMED;
         sites++;
     }
+    for (uint32_t k = 0; k < probe_site_used; k++) /* (BUG-161) a probe with a site still armed stays armed */
+        if (probe_sites[k].state == PROBE_ARMED && probes[probe_sites[k].probe].mode == 1)
+            probes[probe_sites[k].probe].state = PROBE_ARMED;
     probe_protect_back();
     unsigned threads = probe_thread_count;
     probe_resume();
@@ -1817,6 +1829,9 @@ static void probe_disarm(void) {
 static bool probe_any_armed(void) {
     for (uint32_t i = 0; i < probe_used; i++)
         if (probes[i].state == PROBE_ARMED) return true;
+    /* (BUG-161) a mode-1 probe is marked disarmed after its first site is restored: a site still armed counts */
+    for (uint32_t k = 0; k < probe_site_used; k++)
+        if (probe_sites[k].state == PROBE_ARMED) return true;
     return false;
 }
 static void probe_config(uint32_t samples, uint32_t exits, uint32_t every) {
@@ -1883,6 +1898,7 @@ static void op_probe(int argc, char **argv) {
             memset(probe_samples, 0, (size_t)probe_capacity * probe_samples_per * PROBE_WORDS * 4);
             memset((void *)probe_callers, 0, (size_t)probe_capacity * PROBE_CALLERS * 8);
         }
+        probe_used = probe_site_used = 0; /* (BUG-162) a failed init below leaves an empty, not a half-built, set */
         probe_code = probe_alloc((size_t)probe_capacity * PROBE_STUB, PAGE_EXECUTE_READWRITE);
         if (!probe_code) return fail("out_of_memory");
         if (!int3_sorted) int3_sorted = probe_alloc((size_t)PROBE_MAX * 4, PAGE_READWRITE);
@@ -1894,7 +1910,7 @@ static void op_probe(int argc, char **argv) {
         probe_config(v[1], v[2], v[3]);
         return probe_info();
     }
-    if (!probes) return fail("not_initialized");
+    if (!probes || !probe_code) return fail("not_initialized"); /* (BUG-162) init may have failed after allocating probes */
     if (!strcmp(what, "add") || !strcmp(what, "site")) {
         if (argc != 3) return fail("bad_arguments");
         long n = unhex(argv[2]);
@@ -2076,13 +2092,15 @@ static LONG CALLBACK on_exception(EXCEPTION_POINTERS *e) {
     static uint32_t sites[CONTEXT_SITES];
     static unsigned site_count;
     uint32_t site = (uint32_t)(uintptr_t)e->ExceptionRecord->ExceptionAddress;
-    bool seen = site_count >= CONTEXT_SITES;
-    for (unsigned i = 0; i < site_count && !seen; i++) seen = sites[i] == site;
+    /* (BUG-166) a full table forgets its oldest site instead of treating every new site as survived */
+    bool seen = false;
+    unsigned known = site_count < CONTEXT_SITES ? site_count : CONTEXT_SITES;
+    for (unsigned i = 0; i < known && !seen; i++) seen = sites[i] == site;
     if (seen) {
         InterlockedExchange(&busy, 0);
         return stop_fault(e);
     }
-    sites[site_count++] = site;
+    sites[site_count++ % CONTEXT_SITES] = site;
     LONG n = InterlockedIncrement(&context_files);
     context_len = 0;
     FILETIME now;
@@ -2698,7 +2716,9 @@ static void serve_client(HANDLE pipe) {
         } else {
             /* A request the last client left behind may still be running (H4): it ends first, and its done_event
              * must not answer this one. */
-            while (InterlockedCompareExchange(&pending, 0, 0) != 0) {
+            /* (BUG-154) and the main thread has taken the last client's disconnect (client_left): else it would
+             * take it for this client's step / until and end it */
+            while (InterlockedCompareExchange(&pending, 0, 0) != 0 || (client_left && !exiting)) {
                 if (client_gone(pipe)) return;
                 Sleep(5);
             }
@@ -2809,6 +2829,7 @@ static void main_loop(void) {
     if (deferred_init) route_console(); /* script errors reach the log even between requests */
     samp_tick();
     mod_frame_tick();
+    gate_let_go(); /* (BUG-154) before the tick: a step must not run its remaining ops for a client that left */
     if (suspend_kind != SUSP_NONE) gate_frame_tick();
     run_due(false);
     run_hook_scripts();

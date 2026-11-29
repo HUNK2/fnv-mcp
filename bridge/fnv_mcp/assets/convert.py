@@ -13,6 +13,7 @@ __all__ = ['AssetMakeError', 'FOLDER', 'data_path', 'target', 'make']
 
 FOLDER = {'.nif': 'meshes', '.kf': 'meshes', '.dds': 'textures'}
 _PART = re.compile(r'[A-Za-z0-9_][A-Za-z0-9 _.\-()]*\Z')
+_DEVICE = re.compile(r'(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?\Z', re.I)    # a reserved device name, any extension
 
 
 def data_path(root, rel, what='out'):
@@ -22,7 +23,8 @@ def data_path(root, rel, what='out'):
     p = PureWindowsPath(rel.replace('/', '\\'))
     if p.drive or p.root or p.anchor:
         raise AssetMakeError('%s is relative to Data (meshes\\..., textures\\...), not %s' % (what, rel))
-    if any(part in ('.', '..') or not _PART.match(part) or part.endswith(('.', ' ')) for part in p.parts):
+    if not p.parts or any(part in ('.', '..') or not _PART.match(part) or part.endswith(('.', ' '))
+                          or _DEVICE.match(part) for part in p.parts):
         raise AssetMakeError('%s %r: each part is a plain name (letters, digits, space, _ - . ( )), no ".."'
                              % (what, rel))
     return Path(root).joinpath(*p.parts)

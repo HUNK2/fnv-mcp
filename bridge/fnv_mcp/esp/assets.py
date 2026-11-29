@@ -75,6 +75,13 @@ def _bsa_extract(path, wanted):
 
 
 def nif_block_types(data):
+    try:
+        return _nif_block_types(data)
+    except (struct.error, IndexError, UnicodeDecodeError) as e:
+        raise AssetError('NIF header is truncated or damaged (%s)' % e) from None
+
+
+def _nif_block_types(data):
     """Block type names and per-block type list from a NIF 20.2.0.7 header (no body parsing)."""
     head, _, rest = data.partition(b'\n')
     if not head.startswith(b'Gamebryo File Format'):
@@ -83,6 +90,8 @@ def nif_block_types(data):
     version, endian, user_version, num_blocks = struct.unpack_from('<IBII', rest, 0)
     if version != 0x14020007:
         raise AssetError('unsupported NIF version %08X' % version)
+    if endian != 1:
+        raise AssetError('big-endian NIF (endian byte %d) is not read' % endian)
     p = 13
     user_version_2 = struct.unpack_from('<I', rest, p)[0]; p += 4
     for _ in range(3):              # creator, export info 1, export info 2 (short strings)
@@ -106,7 +115,7 @@ def nif_block_types(data):
         offsets.append(off)
         off += size
     return {'dataStart': data_start, 'offsets': offsets,'userVersion': user_version, 'userVersion2': user_version_2,
-            'blocks': [types[i & 0x7FFF] for i in index], 'sizes': list(sizes), 'strings': strings}
+            'blocks': [types[i & 0x7FFF] if (i & 0x7FFF) < len(types) else '?' for i in index], 'sizes': list(sizes), 'strings': strings}
 
 
 def bsa_names(path):

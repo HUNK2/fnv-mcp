@@ -98,7 +98,7 @@ ACTION_PARAMS = {
         'address_space': {'seconds'},
         'pools': set(),
         'alloc_trace': {'seconds', 'top'},
-        'refcount': {'seconds', 'top', 'pointer'},
+        'refcount': {'seconds', 'pointer'},
     }},
     'fnv_profile': {'actions': {
         'sample': {'seconds', 'rate', 'threads', 'name', 'top'},

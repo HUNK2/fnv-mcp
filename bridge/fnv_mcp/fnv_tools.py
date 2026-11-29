@@ -560,7 +560,13 @@ class FnvService:
                             a = parse_address(x.get('address', ''))
                             used.update(settings_by_fn.get(a, []))
                         h['settingsRead'] = sorted(used)[:40]
-                        code = e.code(address, max_lines=code_lines)
+                        try:      # a handler the decomp has no source for still has its calls and settings
+                            code = e.code(address, max_lines=code_lines) if code_lines else None
+                        except EngineMapError as err:
+                            if err.code != 'NO_SOURCE':
+                                raise
+                            code = None
+                            h['codeNote'] = str(err)
                         if isinstance(code, dict):
                             h['code'] = code.get('code')
                             h['codeTruncated'] = code.get('truncated')
@@ -697,8 +703,11 @@ class FnvService:
         from pathlib import Path
         if Path(name).is_absolute() or name[:1] in '\\/':
             path = self._read_path(name, 'save')
+            if not path.exists() and path.suffix.lower() != '.fos':
+                path = path.with_name(path.name + '.fos')      # the same name without .fos as for a relative one
             return fnv_save.resolve_path(str(path), path.parent)
-        return self._read_path(fnv_save.resolve_path(name, self.saves_dir()), 'save')
+        # a relative name is looked up in the saves folder only (never against the server's working folder)
+        return self._read_path(fnv_save.resolve_path(name, self.saves_dir(), cwd=False), 'save')
 
     def _namer(self):
         from . import fnv_save
@@ -779,7 +788,7 @@ def warm_up(project, delay=WARM_UP_DELAY):
     has the editor tools. A map that does not load is left for the first tool call to report."""
     import logging
     import threading
-    if not {'game', 'naming'} & set(project.active_toolsets()):
+    if not {'game', 'naming', 'core'} & set(project.active_toolsets()):
         return None
     try:
         paths = fnv_engine.default_paths(project)

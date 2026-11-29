@@ -626,7 +626,7 @@ class AudioTools:
     def log(self, seconds=3.0, limit=200):
         self.live.ready()
         records = record_hooks(self.live, self.deep, SOUND_CREATORS, seconds)
-        words = {w for _, r in records for w in r[12:17] if 0x00400000 <= w < 0x7FFF0000}
+        words = {w for _, r in records for w in r[12:17] if 0x00400000 <= w < 0xFFFF0000}
         forms, strings = self._forms_and_strings(words)
         engine = self.live.engine()
         rows, callers = [], {}
@@ -1231,10 +1231,12 @@ class SystemsTools:
             raise ConvError('BAD_ARGUMENTS', 'sweep steps must be at least 1.')
         if not 0 <= int(index) < len(args):
             raise ConvError('BAD_ARGUMENTS', 'sweep index must be from 0 to %d (one of the args).' % (len(args) - 1))
+        spec = FORMULAS.get(name)
+        if spec and len(args) != len(spec['args']):
+            raise ConvError('BAD_ARGUMENTS', '%s takes %s.' % (name, ', '.join(spec['args'])))
         rows = []
         for k in range(int(steps) + 1):
             v = start + (stop - start) * k / float(steps)
-            spec = FORMULAS.get(name)
             if spec and spec['types'][index] == 'int':
                 v = int(round(v))
             call = list(args)
@@ -1259,7 +1261,8 @@ class SystemsTools:
         level, = self.live.values(['player.GetLevel'])
         have, = self.live.values(['player.HasPerk %s' % p['formId']])
         ev = self.live.agent.condition_eval(p['formId'], 'player', None, None, False)
-        failing = _failing_conditions(ev['lists'])
+        # only the perk's own requirements gate taking it; entry-point lists run later, with other subjects
+        failing = _failing_conditions([lst for lst in ev['lists'] if lst['list'].lower().startswith('perk')])
         reasons = []
         if not playable:
             reasons.append('not playable')
@@ -1349,7 +1352,9 @@ class SystemsTools:
                        'x GetSkillPriceMultipliers(Barter skill) 0x00649050, buy price through perk entry point 17, '
                        'rounded half up (0x004BD510), buy held at or over the value and sell at or under it. Not '
                        'applied: the modifier a script passes when it opens the menu (usually 0).',
-                       barterSkill=skill, buyMultiplier=buy_mult, sellMultiplier=sell_mult, vendor=vendor, items=rows)
+                       barterSkill=skill, buyMultiplier=buy_mult, sellMultiplier=sell_mult, vendor=vendor, items=rows,
+                       **({'vendorNote': 'The vendor is not used: prices come from the Barter skill of the player and the '
+                                         'item, not from any vendor values.'} if vendor else {}))
 
     def zone(self, zone):
         """An encounter zone: the level the game uses now (GetCalculatedLevel 0x00526190), its minimum and maximum,

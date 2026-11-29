@@ -382,7 +382,7 @@ class NamingTools:
                     sample_rows.append((address, w))
                     if w[2]:
                         this_ptrs[w[2]] = w[11]
-                    if w[16] in (2, 3) and 0x00400000 <= w[14] < 0x7FFF0000 and not w[14] & 3:
+                    if w[16] in (2, 3) and 0x00400000 <= w[14] < 0xFFFF0000 and not w[14] & 3:
                         ret_ptrs[w[14]] = None
             # the same live object still there? read its vtable, form type and id now
             live_forms = {}

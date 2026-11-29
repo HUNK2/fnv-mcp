@@ -230,7 +230,10 @@ class IoCompanionTests(unittest.TestCase):
         self.poll(1)
         self.assertEqual(self.globals_byte(0x18F8 + 0x1C), 0x80)
         self.assertEqual(self.inp_jobs()[0]['framesLeft'], 1)
-        self.poll(1)  # the third poll is the last one: the key is released and the job is gone
+        self.poll(1)  # the third poll is the last one: the key stays down for the game to read (BUG-153)
+        self.assertEqual(self.globals_byte(0x18F8 + 0x1C), 0x80)
+        self.assertEqual(self.inp_jobs()[0]['framesLeft'], 0)
+        self.poll(1)  # the next poll releases it and the job is gone
         self.assertEqual(self.globals_byte(0x18F8 + 0x1C), 0)
         self.assertEqual(self.inp_jobs(), [])
         self.poll(2)
@@ -249,6 +252,8 @@ class IoCompanionTests(unittest.TestCase):
         self.op('inp', 'btn', '2', '2')
         self.poll(1)
         self.assertEqual(self.globals_byte(0x1B30 + 2), 0x80)
+        self.poll(1)
+        self.assertEqual(self.globals_byte(0x1B30 + 2), 0x80)  # the last frame stays down until the next poll (BUG-153)
         self.poll(1)
         self.assertEqual(self.globals_byte(0x1B30 + 2), 0)
         self.assertEqual(self.inp_jobs(), [])

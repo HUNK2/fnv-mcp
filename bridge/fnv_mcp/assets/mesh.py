@@ -16,11 +16,12 @@ under textures\\<the mesh's folder below meshes>\\<image name>.dds, and its norm
 no texture gets a 4x4 texture of its base colour factor. Not made yet: collision (the mesh has none; the player
 walks through it), skinned meshes (a skin is drawn at its rest pose, rigid)."""
 import io
+import re
 import struct
 from pathlib import Path, PureWindowsPath
 
 import numpy as np
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 from . import dds, gltf, nif
 from .errors import AssetMakeError
@@ -99,6 +100,7 @@ class Materials:
         self.g, self.src, self.data_root, self.tex_dir = g, Path(src), data_root, tex_dir
         self.options, self.report = options, report
         self.cache = {}
+        self.written = {}       # texture path -> where it came from: two sources never share one file name
 
     def _image(self, index):
         """(name, PIL image) of a glTF image: embedded in a buffer view, or a file beside the .glb."""
@@ -108,21 +110,26 @@ class Materials:
             start = view.get('byteOffset', 0)
             data = self.g.bin[start:start + view['byteLength']]
             name = img.get('name') or '%s_%d' % (self.src.stem, index)
-            return Path(name).stem, Image.open(io.BytesIO(data))
+            return _file_stem(name, '%s_%d' % (self.src.stem, index)), Image.open(io.BytesIO(data))
         uri = img.get('uri', '')
         if uri.startswith('data:') or not uri:
             raise AssetMakeError('image %d: a data: URI or empty image is not read; embed it in the .glb' % index)
         path = (self.src.parent / uri).resolve()
         if not path.is_relative_to(self.src.parent.resolve()):
             raise AssetMakeError('image %d: %s is outside the .glb\'s folder' % (index, uri))
-        return path.stem, dds.open_image(path)
+        return _file_stem(path.stem, '%s_%d' % (self.src.stem, index)), dds.open_image(path)
 
-    def _write(self, name, rgba, fmt=None):
+    def _write(self, name, rgba, fmt=None, source=None):
         rel = '%s\\%s.dds' % (self.tex_dir, name)
         if self.data_root is None:
             self.report['warnings'].append('%s not written: the mesh has no Data folder (out is not under meshes\\)'
                                            % rel)
             return rel
+        n = 2
+        while self.written.get(rel, source) != source:      # the name is taken by another image: take the next
+            rel = '%s\\%s_%d.dds' % (self.tex_dir, name, n)
+            n += 1
+        self.written[rel] = source
         if rel not in self.report['textures']:
             dds.write(self.data_root / PureWindowsPath(rel), rgba, fmt, self.report['warnings'])
             self.report['textures'].append(rel)
@@ -139,21 +146,32 @@ class Materials:
         mat = self.g.doc['materials'][index] if index is not None else {}
         pbr = mat.get('pbrMetallicRoughness', {})
         if 'baseColorTexture' in pbr:
-            name, img = self._image(self.g.doc['textures'][pbr['baseColorTexture']['index']]['source'])
+            src_index = self.g.doc['textures'][pbr['baseColorTexture']['index']]['source']
+            name, img = self._image(src_index)
+            source = ('image', src_index)
         else:
             name = '%s_%s' % (self.src.stem, 'mat%d' % index if index is not None else 'white')
             color = np.clip(np.array(pbr.get('baseColorFactor', [1, 1, 1, 1]), np.float64) * 255, 0, 255)
             img = Image.fromarray(np.tile(color.astype(np.uint8), (4, 4, 1)), 'RGBA')
-        diffuse = self._write(name, dds.rgba_of(img))
+            source = ('color', index)
+        diffuse = self._write(name, dds.rgba_of(img), None, source)
         if 'normalTexture' in mat:
-            _, nimg = self._image(self.g.doc['textures'][mat['normalTexture']['index']]['source'])
-            normal = self._write(name + '_n', dds.rgba_of(nimg, normal=True), 'DXT5')
+            n_index = self.g.doc['textures'][mat['normalTexture']['index']]['source']
+            _, nimg = self._image(n_index)
+            normal = self._write(name + '_n', dds.rgba_of(nimg, normal=True), 'DXT5', ('normal', n_index))
         else:
             flat = np.zeros((4, 4, 4), np.uint8)
             flat[:, :] = (128, 128, 255, 32)
-            normal = self._write(name + '_n', flat, 'DXT5')
+            normal = self._write(name + '_n', flat, 'DXT5', ('flat',))
         self.cache[index] = (diffuse, normal)
         return self.cache[index]
+
+
+def _file_stem(name, fallback):
+    """A texture file name from an image name in the glTF: its last path part, letters digits _ - . ( ) and space."""
+    stem = Path(str(name).replace('\\', '/')).stem
+    stem = re.sub(r'[^A-Za-z0-9_.() -]', '_', stem).strip(' .')
+    return stem or fallback
 
 
 def _properties(f, diffuse, normal):
@@ -221,6 +239,16 @@ def axes(options):
 def make(src, out, options=None, rel=None):
     """Write the NIF `out` from the .glb `src`. rel: out's Data-relative path (meshes\\...), so textures go beside
     it under the same Data folder. Returns a report."""
+    try:
+        return _make(src, out, options, rel)
+    except AssetMakeError:
+        raise
+    except (KeyError, IndexError, ValueError, TypeError, AttributeError, UnidentifiedImageError, struct.error,
+            OverflowError, RecursionError) as exc:
+        raise AssetMakeError('%s has content this cannot read (%s: %s)' % (Path(src).name, type(exc).__name__, exc)) from exc
+
+
+def _make(src, out, options=None, rel=None):
     options = dict(options or {})
     if options.get('collision'):
         raise AssetMakeError('options.collision: collision is not made yet. Leave it out: the mesh is made with no '

@@ -79,6 +79,8 @@ def verify_script(got, text, stype, formid, prior=None):
         raise ValueError('Semantic variable names/types differ from source')
     if struct.unpack_from('<I', header, 12)[0] != len(layout):
         raise ValueError('SCHR variable count differs')
+    if any(len(data) != 4 for tag in ('SCRO', 'SCRV') for data in fields.get(tag, [])):
+        raise ValueError('SCRO/SCRV must be 4 bytes')
     refs = [(tag, struct.unpack('<I', data)[0]) for tag in ('SCRO', 'SCRV') for data in fields.get(tag, [])]
     if struct.unpack_from('<I', header, 4)[0] != len(refs):
         raise ValueError('SCHR reference count differs')

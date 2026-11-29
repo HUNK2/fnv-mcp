@@ -1887,7 +1887,7 @@ Example:
 
 ### fnv_compile_ingame
 
-**Kind:** read · **Toolset:** game
+**Kind:** act · **Toolset:** game
 
 Compile script source with the running game's own compiler (nothing runs): the compiler's errors, or the variables with their indexes, the referenced forms, the statement count and the bytecode. EditorIDs the game does not keep are replaced by their form ids first (listed).
 

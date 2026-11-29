@@ -403,8 +403,8 @@ class AssetTools:
                 try:
                     for h, names in bsa_hashes(bsa).items():
                         merged.setdefault(h, []).extend(n for n in names if n not in merged.get(h, []))
-                except OSError:
-                    continue
+                except (OSError, struct.error, IndexError):
+                    continue        # a truncated or damaged archive: its names stay unknown
         self._hashes = merged
         return merged
 
@@ -528,7 +528,11 @@ class AssetTools:
         try:
             engine = self.live.engine()
             for c in sorted({e['caller'] for e in out})[:40]:
-                names[c] = (engine.summary(int(c, 16)) or {}).get('name')
+                try:
+                    hit = engine.containing(int(c, 16))  # a return address is inside a function, not its start
+                    names[c] = engine.summary(hit[0], with_location=False)['name'] if hit else None
+                except Exception:  # noqa: BLE001 - names are extra
+                    names[c] = None
         except Exception:  # noqa: BLE001 - names are extra
             pass
         for e in out:
@@ -829,6 +833,8 @@ class AssetTools:
         return report
 
     def run(self, action, **kw):
+        if action in ('reload', 'watch', 'where') and not kw.get('path'):
+            raise ValueError('%s needs path' % action)
         if action == 'reload':
             return self.reload(kw['path'], kw.get('menu'), kw.get('ref'))
         if action == 'watch':
@@ -841,7 +847,7 @@ class AssetTools:
         if action == 'where':
             return self.where(kw['path'])
         if action == 'models':
-            return self.models()
+            return self.models(kw.get('limit') or 200)
         if action == 'archives':
             return self.archives()
         if action in ('nif', 'dds', 'users'):
@@ -974,6 +980,8 @@ class FormTools:
         # written somewhere else (the build folder) and given here as a path; its file name says which loaded
         # plugin it replaces.
         built = Path(str(plugin)) if any(c in str(plugin) for c in '/\\') else None
+        if built is not None:       # a path from the caller: inside the read roots, never a network path
+            built = inside(built, read_roots(self.live.project), 'plugin')
         if built is not None and not built.is_file():
             raise LiveError('PLUGIN_NOT_FOUND', 'No rebuilt plugin at %s' % built)
         name = built.name if built is not None else str(plugin)
@@ -1067,6 +1075,8 @@ class FormTools:
         if action == 'create':
             return self.create(kw.get('type'), kw.get('clone'), kw.get('name'))
         if action == 'reload':
+            if not kw.get('plugin'):
+                raise ValueError('reload needs plugin (a plugin name, or the path of a rebuilt plugin)')
             return self.reload(kw['plugin'], kw.get('records'))
         if action == 'changes':
             return self.changes(kw.get('since'))
@@ -1098,7 +1108,7 @@ class FormTools:
         finally:
             buf_now = self.live.u32s([RECORD_BUFFER])[0]
             if buf_now:
-                self.link.one('call', word(FORM_HEAP_FREE), 'c', '0', '0', word(buf_now))
+                self.link.one('call', word(FORM_HEAP_FREE), 'v', '0', '0', word(buf_now))   # 'c' is not a call mode (bad_arguments): the buffer leaked
             self.link.write(RECORD_BUFFER, old or b'\0' * 8)
         if not data:
             return {'form': f['formId'], 'written': False, 'saveForm': '0x%08X' % save_form,
@@ -2565,10 +2575,12 @@ class AuthorTools:
     def run(self, action, **kw):
         if action == 'export':
             return self.export(kw.get('cell'), kw.get('name'))
+        if action in ('check', 'package') and not kw.get('plugin'):
+            raise ValueError('%s needs plugin' % action)
         if action == 'check':
             return self.check(kw['plugin'])
         if action == 'scaffold':
-            return self.scaffold(kw['kind'], kw['name'])
+            return self.scaffold(kw.get('kind'), kw.get('name'))
         if action == 'package':
             return self.package(kw['plugin'], kw.get('name'), kw.get('module'), bool(kw.get('build')),
                                 kw.get('version'))

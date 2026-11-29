@@ -479,7 +479,7 @@ class OracleTools:
         floaty = any(v.get('float') is not None for v in values.values())
         formids = {}  # per call: two parallel matches must never read each other's pointers
         if not floaty:  # result pointers -> form ids, read once (not once per object per form oracle)
-            ptrs = sorted({v['raw'] for v in values.values() if v.get('raw') and 0x10000 <= v['raw'] < 0x7FFF0000
+            ptrs = sorted({v['raw'] for v in values.values() if v.get('raw') and 0x10000 <= v['raw'] < 0xFFFF0000
                            and not v['raw'] & 3})
             for k in range(0, len(ptrs), 500):
                 chunk = ptrs[k:k + 500]

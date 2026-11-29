@@ -84,6 +84,13 @@ static void op_code(int argc, char **argv) {
         if (!parse_u32(argv[2], &value) || !value) return fail("bad_arguments"); /* 0 would match an empty slot */
         for (unsigned slot = 0; slot < CODE_BLOCKS; slot++) {
             if (code_blocks[slot] != value) continue;
+            /* (BUG-159) a breakpoint, hook, probe or coverage trap inside the block would later be read or restored
+             * through unmapped memory (cov disarm, bp clear, unhook): refuse until they are removed */
+            uint32_t size = code_block_size[slot];
+            bool inside = isite_in(value, size) || hook_range(value, size) || probe_range(value, size);
+            for (uint32_t i = 0; i < probe_used && !inside; i++) inside = probes[i].target - value < size; /* staged too */
+            if (inside) return fail("in_use");
+            cov_release_range(value, size);
             VirtualFree((void *)(uintptr_t)value, 0, MEM_RELEASE);
             code_blocks[slot] = 0;
             code_block_size[slot] = 0;

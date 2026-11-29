@@ -19,6 +19,8 @@ static const FnvmcpApi *api;
 static uint32_t flow_call(uint32_t function, uint32_t self, uint32_t edx, uint32_t nargs, const uint32_t *args) {
     uint32_t result, count = nargs;
     uint32_t thisp = self;
+    uint16_t top_before = 0, top_after = 0;
+    __asm__ volatile("fnstsw %0" : "=m"(top_before)); /* (BUG-164) x87 TOP before the call */
     __asm__ volatile(
         "movl %%esp, %%edi\n\t"
         "1:\n\t"
@@ -35,6 +37,11 @@ static uint32_t flow_call(uint32_t function, uint32_t self, uint32_t edx, uint32
         : "=a"(result), "+c"(count), "+d"(thisp)
         : "b"(function), "S"(args), "a"(edx)
         : "edi", "memory", "cc");
+    /* (BUG-164) a function that returns a float or double leaves it in st0, which nobody here reads: pop it, or
+     * eight such calls overflow the x87 stack and the game's floats turn NaN */
+    __asm__ volatile("fnstsw %0" : "=m"(top_after));
+    unsigned pushed = (((top_before >> 11) & 7u) - ((top_after >> 11) & 7u)) & 7u; /* a callee that popped extra gives 7 */
+    for (; pushed >= 1 && pushed <= 3; pushed--) __asm__ volatile("fstp %%st(0)" : : : "cc");
     return result;
 }
 

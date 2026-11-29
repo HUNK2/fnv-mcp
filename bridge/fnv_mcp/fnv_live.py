@@ -1007,7 +1007,7 @@ class LiveService:
         v = self.values(['IsModLoaded %s' % name, 'GetModIndex %s' % name])
         loaded = bool(v[0])
         return {'plugin': plugin, 'loaded': loaded, 'index': '%02X' % int(v[1]) if loaded and v[1] is not None else None,
-                'formIdPrefix': ('%02X' % int(v[1])) if loaded else None}
+                'formIdPrefix': ('%02X' % int(v[1])) if loaded and v[1] is not None else None}
 
     def events(self, since=0):
         """The companion's events after `since`, oldest first, at most 200: `next` is the since for the rest."""
@@ -1259,14 +1259,20 @@ class LiveService:
                 and span in (1, 2, 4):
             kind = {1: 'u8', 2: 'u16', 4: 'u32'}[span]   # enum or typedef: an integer of the field's size
         out = {'address': '0x%08X' % address, 'type': kind, 'declaredType': ftype, 'path': steps}
-        if kind in SIMPLE_TYPES or (kind and kind.endswith('*')):
+        if kind == 'char*':
+            # a C string pointer: follow it and read the text (not an object, so no RTTI lookup)
+            pointer = self.u32s([address])[0]
+            out.update(pointer='0x%08X' % pointer, value=None)
+            if pointer:
+                out['value'] = self.link.one('rs', word(pointer), '1000').get('text')
+        elif kind in SIMPLE_TYPES or (kind and kind.endswith('*')):
             fmt, size = SIMPLE_TYPES.get(kind, ('<I', 4))
             raw = self.link.read(address, size)
             value = struct.unpack(fmt, raw)[0]
             out.update(value=('0x%08X' % value) if kind.endswith('*') or kind == 'ptr' else value, hex=raw.hex())
             if kind.endswith('*') and value:
                 out['pointee'] = self.rtti([value])[value]
-        elif kind in ('cstr', 'char*'):
+        elif kind == 'cstr':
             text = self.link.one('rs', word(address), '1000')
             out.update(value=text.get('text'))
         else:
@@ -1370,11 +1376,14 @@ class LiveService:
         conv = convention or next((c for c in ('thiscall', 'fastcall', 'stdcall', 'cdecl') if '__' + c in signature), None) \
             or ('thiscall' if '::' in (record.get('name') or '') and this is not None else 'cdecl')
         words = []
+        fp_words = set()        # indices of the float and double words (never passed in a __fastcall register)
         this_ptr = 0
         if this is not None:
             this_ptr = int(this, 16) if isinstance(this, str) and this.lower().startswith('0x') else self.resolve(str(this))['ptr']
         for arg in args or []:
             kind, value = (arg.get('type', 'int'), arg.get('value')) if isinstance(arg, dict) else ('int', arg)
+            if value is None:
+                raise ValueError('Argument %r has no value: give each argument as a number or {"type": ..., "value": ...}' % (arg,))
             if kind == 'bool':      # bug hunt 2026-11-18: the text "true" or "false" was not a number
                 words.append(int(as_bool('value', value)))
             elif kind in ('int', 'uint'):
@@ -1384,9 +1393,11 @@ class LiveService:
             elif kind in ('ref', 'form'):
                 words.append(self.resolve(str(value))['ptr'])
             elif kind == 'float':
+                fp_words.add(len(words))
                 words.append(struct.unpack('<I', struct.pack('<f', float(value)))[0])
             elif kind == 'double':
                 lo, hi = struct.unpack('<II', struct.pack('<d', float(value)))
+                fp_words.update((len(words), len(words) + 1))
                 words += [lo, hi]
             elif kind == 'string':
                 words.append(self._game_string(str(value)))
@@ -1396,9 +1407,16 @@ class LiveService:
         if conv == 'thiscall':
             ecx = this_ptr
         elif conv == 'fastcall':
-            regs = ([this_ptr] if this is not None else []) + words
+            # MSVC __fastcall: only the first two integral/pointer arguments (after `this`) go in ecx and edx;
+            # float and double words always stay on the stack
+            regs, stack = ([this_ptr] if this is not None else []), []
+            for i, w in enumerate(words):
+                if i not in fp_words and len(regs) < 2:
+                    regs.append(w)
+                else:
+                    stack.append(w)
             ecx, edx = (regs + [0, 0])[:2]
-            words = regs[2:]
+            words = stack
         elif this is not None:
             words = [this_ptr] + words
         self.changing('engine call %s' % (record.get('name') or function))
@@ -1509,6 +1527,8 @@ class LiveService:
             old = fnv_link.value_of(self.link.eval('GetStage %s' % q['expr']))
             line, undo = 'SetStage %s %d' % (q['formId'], int(value)), None
         elif kind in ('objective_completed', 'objective_displayed'):
+            if index is None:
+                raise ValueError('%s needs index: the objective number' % kind)
             q = self.resolve(target)
             fn = 'Completed' if kind == 'objective_completed' else 'Displayed'
             old = fnv_link.value_of(self.link.eval('GetObjective%s %s %d' % (fn, q['expr'], int(index))))
@@ -1581,6 +1601,14 @@ class LiveService:
             if not target:
                 raise ValueError('%s needs a target' % action)
             t = target if EDITOR_ID.fullmatch(target) and not FORM_ID.match(target) else self.resolve(target)['formId']
+            if t == target and target.lower() not in ('player', 'playerref', 'crosshair'):
+                # the running game keeps few EditorIDs (see substitute_editor_ids): send the runtime form id
+                try:
+                    found = self.editor_id(target)
+                except Exception:  # noqa: BLE001 - no index: keep the name as given
+                    found = None
+                if found and found.get('formId') and found.get('type') not in self.RUNTIME_NAMED:
+                    t = found['formId']
             command = self.TARGET_ACTIONS[action] % t
             count = 1
             if action in ('add_item', 'remove_item') and value is not None:

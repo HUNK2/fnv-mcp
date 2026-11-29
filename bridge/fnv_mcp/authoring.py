@@ -148,11 +148,17 @@ class Authoring:
         """Content identities for referenced loose assets; archive identities remain explicit."""
         wanted, models = set(), set()
         for rec, _ in codec.parse(data).records():
+            modl = rec.get('MODL')
+            # a creature's NIFZ body parts sit in the folder of its base model (MODL), not directly in meshes\
+            folder = modl.split(b'\0')[0].decode('cp1252', 'cp1252-bytes').rpartition('\\')[0] if modl else ''
             for sub in rec.subrecords:
                 if sub.tag in ('MODL', 'NIFZ'):
                     for value in sub.data.split(b'\0'):
                         if value:
-                            models.add('meshes\\' + value.decode('cp1252', 'cp1252-bytes'))
+                            name = value.decode('cp1252', 'cp1252-bytes')
+                            if sub.tag == 'NIFZ' and folder:
+                                name = folder + '\\' + name
+                            models.add('meshes\\' + name)
                 elif sub.tag in ('ICON', 'MICO') and sub.data:
                     wanted.add('textures\\' + codec.cstring(sub.data))
         wanted |= models
@@ -161,7 +167,10 @@ class Authoring:
             return {'scope': 'asset checks unavailable', 'files': {}, 'archives': []}
         archived = {}
         for bsa in reversed(assets.archive_paths):        # lowest priority first, so the higher priority archive wins (X8)
-            archived.update(bsa_extract(bsa, {m for m in models if (assets.find(m) or {}).get('where') == 'bsa'}))
+            try:
+                archived.update(bsa_extract(bsa, {m for m in models if (assets.find(m) or {}).get('where') == 'bsa'}))
+            except AssetError:
+                pass        # a damaged archive: its files get no hash here (validate() reports unreadable models)
         for model in sorted(models):
             hit = assets.find(model)
             if hit:
@@ -172,7 +181,10 @@ class Authoring:
                 except AssetError:
                     pass  # validate() records this as a failure; never used to authorize installation
         for bsa in reversed(assets.archive_paths):
-            archived.update(bsa_extract(bsa, {m for m in wanted if (assets.find(m) or {}).get('where') == 'bsa'}))
+            try:
+                archived.update(bsa_extract(bsa, {m for m in wanted if (assets.find(m) or {}).get('where') == 'bsa'}))
+            except AssetError:
+                pass
         for relative in sorted(wanted):
             hit = assets.find(relative)
             result[relative.lower()] = ({'where': 'missing'} if not hit else
@@ -220,7 +232,8 @@ class Authoring:
         receipt['validation'] = validate(data, index, assets, spec['masters'])
         receipt['assets'] = self.asset_manifest(data, assets)
         receipt['compileContext'] = context
-        missing = [m for m in spec['masters'] if m not in index.masters]
+        indexed = {m.lower() for m in index.masters}
+        missing = [m for m in spec['masters'] if m.lower() not in indexed]
         if missing:
             receipt['validation']['warnings'].append('no index for %s: master references unchecked '
                                                      '(run esm_index.py)' % ', '.join(missing))

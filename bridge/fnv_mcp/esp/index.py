@@ -26,9 +26,11 @@ def build_index(path):
     started = time.monotonic()
     data = path.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
-    entries, counts, total = {}, {}, 0
+    entries, counts, total, masters = {}, {}, 0, []
     for rec, _groups in codec.iter_records(data):
         total += 1
+        if rec.type == 'TES4':
+            masters = [codec.cstring(s.data) for s in rec.subrecords if s.tag == 'MAST']   # its own records carry len(masters)
         if rec.type.encode() in SKIP:
             continue
         counts[rec.type] = counts.get(rec.type, 0) + 1
@@ -48,7 +50,7 @@ def build_index(path):
             entries[edid] = (existing if isinstance(existing[0], list) else [existing]) + [row]
         else:
             entries[edid] = row
-    return {'master': path.name, 'size': len(data), 'sha256': digest, 'records': total,
+    return {'master': path.name, 'masters': masters, 'size': len(data), 'sha256': digest, 'records': total,
             'indexed': len(entries), 'types': counts,
             'seconds': round(time.monotonic() - started, 1), 'entries': entries}
 

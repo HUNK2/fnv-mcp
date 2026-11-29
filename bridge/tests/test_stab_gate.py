@@ -34,6 +34,7 @@ MUTATING_CASES = {
     ('fnv_name_test', 'test'): {'action': 'test'},
     ('fnv_name_test', 'battery'): {'action': 'battery'},
     ('fnv_field_watch', '*'): {'action': 'find', 'ref': 'player'},
+    ('fnv_compile_ingame', '*'): {'source': 'scn X'},
     ('fnv_atlas', 'run'): {'action': 'run'},
     ('fnv_atlas', 'import_frida'): {'action': 'import_frida'},
     ('fnv_hooks', 'remove'): {'action': 'remove', 'hook_id': 'all'},

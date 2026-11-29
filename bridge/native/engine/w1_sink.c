@@ -74,10 +74,11 @@ static void op_sink_add(int argc, char **argv) {
             if (sink_slots[i].used && !sink_slots[i].nvse && sink_slots[i].type == type) return emit("{\"ok\":true,\"slot\":%u}", i);
         int slot = sink_free_slot();
         if (slot < 0) return fail("sinks_full");
-        sink_slots[slot].used = true;
         sink_slots[slot].nvse = false;
         sink_slots[slot].type = type;
         sink_slots[slot].name[0] = 0;
+        MemoryBarrier();
+        sink_slots[slot].used = true; /* (BUG-163) published last */
         emit("{\"ok\":true,\"slot\":%d}", slot);
     } else if (!strcmp(argv[2], "nvse")) {
         long length = unhex(argv[3]);
@@ -91,11 +92,16 @@ static void op_sink_add(int argc, char **argv) {
                 return emit("{\"ok\":true,\"slot\":%u}", i);
         int slot = sink_free_slot();
         if (slot < 0) return fail("sinks_full");
-        if (!event_mgr->SetNativeEventHandler(name, sink_fns[slot])) return fail("event_refused");
-        sink_slots[slot].used = true;
+        /* (BUG-163) the slot is filled before the handler is registered and `used` is published last */
         sink_slots[slot].nvse = true;
         sink_slots[slot].type = 0;
         snprintf(sink_slots[slot].name, sizeof(sink_slots[slot].name), "%s", name);
+        MemoryBarrier();
+        sink_slots[slot].used = true;
+        if (!event_mgr->SetNativeEventHandler(name, sink_fns[slot])) {
+            sink_slots[slot].used = false;
+            return fail("event_refused");
+        }
         emit("{\"ok\":true,\"slot\":%d}", slot);
     } else {
         fail("bad_arguments");

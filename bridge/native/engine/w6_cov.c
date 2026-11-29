@@ -171,6 +171,14 @@ static void op_cov(int argc, char **argv) {
         long length = unhex(argv[2]);
         if (length < 0 || length % 4) return fail("bad_arguments");
         uint32_t added = 0, skipped = 0;
+        /* (BUG-165) rows move below while a thread may be on its way into cov_on_breakpoint (a trap raised before the
+         * last disarm): the other threads are suspended for the whole change, and nothing in it allocates or emits,
+         * so the buffer is allocated here */
+        uint32_t cap = (uint32_t)cov_count + (uint32_t)(length / 4);
+        if (cap > COV_MAX) cap = COV_MAX;
+        CovRow *rows = cap ? HeapAlloc(GetProcessHeap(), 0, (size_t)cap * sizeof(CovRow)) : NULL;
+        if (cap && !rows) return fail("out_of_memory");
+        probe_suspend();
         for (long k = 0; k < length && (uint32_t)cov_count < COV_MAX; k += 4) {
             uint32_t a;
             unsigned char b;
@@ -188,8 +196,6 @@ static void op_cov(int argc, char **argv) {
         /* Sort the rows whole: the state and original byte of each line move with its address (a hit line stays
          * hit, an idle one idle). */
         uint32_t n = (uint32_t)cov_count;
-        CovRow *rows = n ? HeapAlloc(GetProcessHeap(), 0, (size_t)n * sizeof(CovRow)) : NULL;
-        if (n && !rows) return fail("out_of_memory");
         for (uint32_t i = 0; i < n; i++) {
             rows[i].addr = cov_addr[i];
             rows[i].state = cov_state[i];
@@ -207,8 +213,9 @@ static void op_cov(int argc, char **argv) {
             cov_orig[w] = rows[i].orig;
             w++;
         }
-        if (rows) HeapFree(GetProcessHeap(), 0, rows);
         cov_count = (LONG)w;
+        probe_resume();
+        if (rows) HeapFree(GetProcessHeap(), 0, rows);
         emit("{\"ok\":true,\"added\":%u,\"skipped\":%u,\"total\":%ld}", added, skipped, (long)cov_count);
         return;
     }

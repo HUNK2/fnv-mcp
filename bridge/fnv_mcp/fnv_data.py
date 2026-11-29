@@ -247,6 +247,8 @@ def plugin_masters(path):
             raise codec.FormatError('not a TES4 plugin', 0)
         size = struct.unpack_from('<I', head, 4)[0]
         data = f.read(size)
+        if len(data) != size:
+            raise codec.FormatError('the TES4 header is truncated (%d of %d bytes)' % (len(data), size), 24)
     return [codec.cstring(s.data) for s in codec.parse_subrecords(data) if s.tag == 'MAST']
 
 
@@ -413,6 +415,8 @@ def scan_plugin(path):
     if data[:4] != b'TES4' or len(data) < 24:     # Z4
         raise codec.FormatError('not a TES4 plugin', 0)
     header_size = struct.unpack_from('<I', data, 4)[0]
+    if 24 + header_size > len(data):
+        raise codec.FormatError('the TES4 header is truncated', 24)
     masters = [codec.cstring(s.data) for s in codec.parse_subrecords(data[24:24 + header_size]) if s.tag == 'MAST']
     rows, pos, end = [], 24 + header_size, len(data)
     unpack = struct.Struct('<4sIII').unpack_from
@@ -421,6 +425,8 @@ def scan_plugin(path):
         if tag == b'GRUP':
             pos += 24  # a group's contents follow its header: keep walking inside it
             continue
+        if pos + 24 + size > end:
+            raise codec.FormatError('record %r overruns the end of the file' % tag, pos)
         body = pos + 24
         edid = full = None
         if tag not in SKIP_EDID and size:
@@ -745,6 +751,10 @@ class DataTools:
             stype = generic.SCRIPT_TYPES[rec.get('script_type', 'object')]
             text = generic.script_text(authoring.spec_path.parent, rec, edid, 'records.%s' % edid)
             form_id = receipt['formIds'].get(edid)
+            if form_id is None:
+                results[edid] = {'compiled': False, 'reason': 'no FormID yet: the last build does not hold this script; '
+                                 'build the plugin once (fnv_spec build), then compile'}
+                continue
             compiled = self.compile_ingame(text.decode('cp1252', 'cp1252-bytes').replace('\r\n', '\n'), include_bytecode=True)
             if not compiled['compiled']:
                 results[edid] = {'compiled': False, 'errors': compiled['errors'], 'hint': compiled.get('hint'),
@@ -979,8 +989,12 @@ def read_record(path, offset):
     with open(path, 'rb') as f:
         f.seek(offset)
         head = f.read(24)
+        if len(head) != 24:
+            raise codec.FormatError('truncated record header', offset)
         tag, size, flags, form_id, vc1, version, vc2 = codec.RECORD_HEADER.unpack(head)
         data = f.read(size)
+        if len(data) != size:
+            raise codec.FormatError('record %r overruns the end of the file' % tag, offset)
     record = codec.Record(tag.decode('latin-1'), form_id, flags, vc1, version, vc2)
     if flags & codec.COMPRESSED:
         record._compressed = data
@@ -1025,7 +1039,7 @@ def decode_subrecord(rtype, tag, data, is_form=None, form_name=None):
         return {'references': refs, 'dataSize': size, 'variables': variables,
                 'type': {0: 'object', 1: 'quest', 0x100: 'effect'}.get(stype, stype), 'flags': flags}
     if tag == 'SLSD' and len(data) >= 24:
-        return {'index': struct.unpack_from('<I', data)[0], 'type': 'int' if data[16] & 1 else 'float'}
+        return {'index': struct.unpack_from('<I', data)[0], 'type': {0: 'float', 1: 'int', 2: 'string', 3: 'array'}.get(data[16], 'float')}
     if tag == 'SCDA':
         return {'bytecode': len(data), 'statements': len(_statement_offsets(data))}
     if rtype == 'WEAP' and tag == 'DATA' and len(data) >= 15:

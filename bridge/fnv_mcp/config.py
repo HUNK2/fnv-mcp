@@ -119,7 +119,7 @@ class Project(BaseModel):
                         'game_user_dir', 'game_appdata_dir'):
                 if fnv.get(key):
                     fnv[key] = resolve(fnv[key])
-            fnv['crash_dirs'] = [resolve(v) for v in fnv.get('crash_dirs', [])]
+            fnv['crash_dirs'] = [resolve(v) for v in fnv.get('crash_dirs') or []]
             data['fnv'] = fnv
         project = cls.model_validate(data)
         project._project_dir = path.parent
