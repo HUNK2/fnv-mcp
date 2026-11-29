@@ -74,6 +74,7 @@ MUTATING_CASES = {
     ('fnv_test', '*'): {'yaml': 'name: x\nsteps:\n  - wait: 1\n'},
     # TOOL-MERGE tier 1: merged tools list their changing actions; their reads are in READ_CASES
     ('fnv_time', 'calendar_set'): {'set_hour': 12},
+    ('fnv_cell_grid', 'reset_force'): {'action': 'reset', 'cell': '0x000031CE', 'force': True},  # plain reset reads
     ('fnv_time', 'pause'): {'action': 'pause'},
     ('fnv_time', 'resume'): {'action': 'resume'},
     ('fnv_time', 'force_resume'): {'action': 'force_resume'},

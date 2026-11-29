@@ -77,6 +77,8 @@ MUTATING_ACTIONS = {
     # calendar_set: set_hour, advance_hours or timescale given (calendar alone reads it)
     # the compile sets the console and verbose-print flags in game memory for the frame (restored) and keeps a Script
     'fnv_compile_ingame': '*',
+    # reset_force: fnv_cell_grid reset with force=true (plain reset, grid and stream read)
+    'fnv_cell_grid': {'reset_force'},
     'fnv_time': {'calendar_set', 'pause', 'resume', 'force_resume', 'hold', 'release', 'step', 'fixed', 'speed'},
     'fnv_undo': '*',
     'fnv_ui_do': '*',
@@ -201,15 +203,15 @@ FNV_LIVE_TOOLS = {
     # P1 completion: dialogue, AI packages, live form diff
     'fnv_dialogue_choose': ('act', 'start a conversation with an NPC and pick responses, for testing dialogue end to end'),
     'fnv_ai_packages': ('read', "an actor's packages in order with schedule and conditions: which runs now and why"),
-    'fnv_form_live_diff': ('read', 'a form in memory now versus its winning plugin record: what changed at runtime'),
+    'fnv_form_live_diff': ('read', 'a form (or every record of a plugin) in memory now versus its plugin record: what changed at runtime'),
     # agent wave: unattended testing and debugging
     'fnv_trace': ('act', 'calls to any proven engine function: decoded arguments, results, callers (watch hook); stack=true or several when conditions also record the call stack of each hit'),
     'fnv_watch': ('act', 'values sampled over time: expressions, memory fields, actor values, positions; frames=N samples memory every frame inside the game'),
     'fnv_screenshot': ('read', "the game's frame as PNG (engine back buffer, else the window), shown to the agent"),
-    'fnv_test_save': ('act', 'named test saves kept apart from other saves: save, load, list, delete'),
+    'fnv_test_save': ('act', 'named test saves kept apart from other saves: save, load, list, delete; gate: why the game refuses to save'),
     'fnv_move': ('act', 'teleport the player or a ref to a ref, a cell or a position (undoable)'),
     'fnv_condition_eval': ('read', "every condition list of a record evaluated against chosen refs, with what fails"),
-    'fnv_script_instances': ('read', 'running quest and object script instances with variables and counts'),
+    'fnv_script_instances': ('read', 'running quest and object script instances with variables and counts; why a script never runs'),
     'fnv_menu': ('read', "open menus, the menu stack, loading screens and the message box with its buttons (state); a menu's live UI tile tree with trait values named by the game's trait table (tiles)"),
     'fnv_rng': ('act', "the game's random number generator: state, or seed it for repeatable rolls"),
     'fnv_time': ('act', 'the calendar: read it, jump to an hour, advance hours, change the timescale; the game clock and frames: pause and resume the clock (only its own pause), hold and release the frame gate, step N frames at a fixed rate, set a fixed frame step, set the time multiplier, status'),
@@ -223,7 +225,7 @@ FNV_LIVE_TOOLS = {
     'fnv_perk_entries': ('act', 'record perk entry-point checks: value before, perk entries applied, value after'),
     'fnv_pathing': ('act', "an actor's path and why it fails; navmesh, stuck actors, doors; make an NPC walk (goto), record path builds, door route, compare, build times"),
     'fnv_raycast': ('read', "cast a ray through the game's physics world: hit object, reference, point; ground height"),
-    'fnv_cell_grid': ('read', 'loaded exterior grid, current interior, cell buffers, each cell with why it is loaded'),
+    'fnv_cell_grid': ('act', 'loaded exterior grid, current interior, cell buffers, each cell with why it is loaded; will a cell reset (force: make it); pending cell-load tasks'),
     # phase 2: behaviour control and engine calls
     'fnv_hook_set': ('act', 'change an engine function: skip it with a result, replace its result, change an argument, run a script'),
     'fnv_patch': ('act', "write bytes, NOPs, ret or jmp/call into the game's code, journaled, checked against the clean exe"),
@@ -636,6 +638,10 @@ def register(server, project, annotations, result_type, maintain=False, offline=
     memory_tools = MemoryTools(live, deep)
     memory_tools.blame = blame_tools
     object_tools = ObjectTools(live)
+    from .fnv_saves_cells import SavesCellsTools
+    saves_cells = SavesCellsTools(agent, data=data, social=social, object_finder=lambda cls: [
+        int(p, 16) for p in object_tools.find(cls, 300)['objects']])
+    live.saves_cells = saves_cells
     coverage_tools = CoverageTools(live)
     anim_tools = AnimTools(live)
     audio_tools = AudioTools(live, deep)
@@ -1360,11 +1366,20 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         return await invoke('fnv_ai_packages', lambda: social.ai_packages(actor))
 
     @server.tool(annotations=read)
-    async def fnv_form_live_diff(form: Ref) -> result_type:
+    async def fnv_form_live_diff(form: Ref | None = None,
+                                 plugin: Annotated[str, Field(max_length=200)] | None = None,
+                                 limit: Annotated[int, Field(ge=1, le=500)] = 50,
+                                 offset: Annotated[int, Field(ge=0)] = 0) -> result_type:
         """A form as it is in memory now versus its winning plugin record: name, value, weight, health, damage,
         script (from the decomp's component layouts), global values and quest data. Lists the fields that differ,
-        meaning scripts, console commands or the engine changed them at runtime."""
-        return await invoke('fnv_form_live_diff', lambda: social.form_live_diff(form))
+        meaning scripts, console commands or the engine changed them at runtime. plugin: every record of it, worst
+        first."""
+        def run():
+            if (form is None) == (plugin is None):
+                raise ValueError('Give form (one form) or plugin (every record of a plugin), not both. Next: '
+                                 'fnv_form_live_diff form=<id>, or plugin=<name.esp>')
+            return saves_cells.plugin_live_diff(plugin, limit, offset) if plugin else social.form_live_diff(form)
+        return await invoke('fnv_form_live_diff', run)
 
     # ------------------------------------------------------------------ agent wave
 
@@ -1452,12 +1467,14 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                             attach=lambda: [ImageContent(type='image', mimeType='image/png', data=b) for b in image])
 
     @server.tool(annotations=act)
-    async def fnv_test_save(action: Literal['save', 'load', 'list', 'delete'] = 'list',
+    async def fnv_test_save(action: Literal['save', 'load', 'list', 'delete', 'gate'] = 'list',
                             name: Annotated[str, Field(pattern=r'^[A-Za-z0-9_\-]{1,60}$')] | None = None,
                             timeout_seconds: Annotated[int, Field(ge=20, le=600)] = 180) -> result_type:
         """Named test saves in the dev profile, kept apart from other saves by the prefix fnvmcp_test_: save the
         current game, load one (waits until gameplay), list or delete them. Tests start from one with
-        start: {test_save: name}."""
+        start: {test_save: name}. gate: which GetSavingAllowed condition refuses a save now."""
+        if action == 'gate':
+            return await invoke('fnv_test_save', saves_cells.save_gate)
         kind = 'read' if action == 'list' else 'act'
         return await invoke('fnv_test_save', lambda: agent.test_save(action, name, timeout_seconds), kind)
 
@@ -1520,15 +1537,16 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                                                                                only_failed))
 
     @server.tool(annotations=read)
-    async def fnv_script_instances(of: Ref | None = None,
+    async def fnv_script_instances(action: Literal['list', 'why'] = 'list', of: Ref | None = None,
                                    script: Annotated[str, Field(max_length=200)] | None = None,
                                    include_variables: bool = True,
                                    limit: Annotated[int, Field(ge=1, le=300)] = 60) -> result_type:
-        """Running script instances: with `of`, the quest's or ref's script instance and variables (plus an actor's
-        effect scripts); without, every running quest script (the quests TES::RunScripts runs each frame) and the
-        object scripts on refs in the loaded cells, with instance counts per script (many instances of one script
-        point at spawned refs that are never deleted). scriptsRunning=false means the game runs no scripts at all.
-        script filters by script form id or quest name."""
+        """Running script instances: with `of`, the quest's or ref's instance and variables (and an actor's effect
+        scripts); without, every running quest script and the object scripts on refs in the loaded cells, with counts
+        per script (many of one: spawned refs never deleted). scriptsRunning=false: no script runs at all. script
+        filters by script form id or quest name. why of=<quest, ref or script>: the first engine gate that stops it."""
+        if action == 'why':
+            return await invoke('fnv_script_instances', lambda: saves_cells.script_why(of))
         return await invoke('fnv_script_instances', lambda: agent.script_instances(of, script, include_variables, limit))
 
     @server.tool(annotations=read)
@@ -1734,11 +1752,19 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         return await invoke('fnv_raycast', lambda: engine_ai.raycast(xyz_dict(start), xyz_dict(end), from_ref, to_ref,
                                                                      layer))
 
-    @server.tool(annotations=read)
-    async def fnv_cell_grid() -> result_type:
-        """Which cells are loaded and why: the exterior grid around the player (uGridsToLoad), the current
-        interior, the interior and exterior cell buffers, each cell with its grid coordinates and load state."""
-        return await invoke('fnv_cell_grid', lambda: engine_ai.cell_grid())
+    @server.tool(annotations=act)
+    async def fnv_cell_grid(action: Literal['grid', 'reset', 'stream'] = 'grid', cell: Ref | None = None,
+                            force: bool = False, limit: Annotated[int, Field(ge=1, le=500)] = 50,
+                            offset: Annotated[int, Field(ge=0)] = 0) -> result_type:
+        """grid: which cells are loaded and why: the exterior grid (uGridsToLoad), the interior, the cell buffers,
+        each cell with its grid coordinates and load state. reset: will a cell reset on its next load (detach time,
+        iHoursToRespawnCell, encounter zone); force=true marks it (undoable). stream: cell-load tasks alive now."""
+        if action == 'reset':
+            return await invoke('fnv_cell_grid', lambda: saves_cells.cell_reset(cell, force),
+                                action='reset_force' if force else 'reset')
+        if action == 'stream':
+            return await invoke('fnv_cell_grid', lambda: saves_cells.cell_stream(limit, offset), action='stream')
+        return await invoke('fnv_cell_grid', lambda: engine_ai.cell_grid(), action='grid')
 
     # ------------------------------------------------------------------ phase 2: control
     Filter = dict[str, Any]
@@ -2564,7 +2590,7 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         return await invoke('fnv_asset', lambda: asset_tools.run(action, **args), kind, action=action)
 
     @server.tool(annotations=act)
-    async def fnv_form(action: Literal['create', 'reload', 'changes', 'bytes', 'delete'],
+    async def fnv_form(action: Literal['create', 'reload', 'changes', 'bytes', 'delete', 'pending'],
                        type: Annotated[str, Field(pattern=r'^[A-Za-z_]{4}$')] | None = None,
                        clone: Ref | None = None,
                        name: Annotated[str, Field(max_length=100)] | None = None,
@@ -2574,16 +2600,16 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                        form: Ref | None = None,
                        since_seconds: Annotated[float, Field(gt=0, le=31 * 86400, description=(
                            'changes: only the last N seconds (instead of since)'))] | None = None) -> result_type:
-        """Forms at run time. create type=<STAT, MISC, ARMO, ...> makes an empty form, or clone=<base form> a copy
-        (name sets its name); ready for fnv_form_edit and fnv_place. reload plugin=<name, or the rebuilt file's path: the
-        running game locks its own plugin files> after rebuilding it: the
-        changed fields of its records (name, models, value, weight, health, armour rating and threshold) go into the
-        live forms and the references using a changed model rebuild their 3D; new records and other types are listed
-        as needing a restart. changes: what this session created, edited and placed. bytes form: the live form as
-        record bytes from the engine's own writer (SaveForm), decoded field by field (runtime form ids). delete
-        form: remove a form this session created (flagged deleted and temporary)."""
+        """Forms at run time. create type=<STAT, MISC, ...> makes an empty form, or clone=<base form> a copy (name
+        sets its name). reload plugin=<name or rebuilt file's path>: its records' changed fields (name, models, value,
+        weight, health, armour) go into the live forms, refs with a changed model rebuild their 3D; new records and
+        other types need a restart. changes: what this session created, edited and placed. bytes form: the live form
+        as record bytes from the engine's writer (SaveForm), decoded. delete form: remove a form this session made.
+        pending form: its change flags now, and whether the next save writes it."""
         # bytes writes the engine's record buffer global and calls SaveForm for the call: act (Y3)
-        is_read = action == 'changes'
+        is_read = action in ('changes', 'pending')
+        if action == 'pending':
+            return await invoke('fnv_form', lambda: saves_cells.form_pending(form))
         args = {'type': type, 'clone': clone, 'name': name, 'plugin': plugin, 'records': records, 'since': since,
                 'form': form}
 

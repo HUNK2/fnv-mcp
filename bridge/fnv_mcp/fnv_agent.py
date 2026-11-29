@@ -630,10 +630,18 @@ class AgentTools:
                 if path.exists() and path.stat().st_mtime > before and path.stat().st_size > 0:
                     time.sleep(0.5)  # let the co-save land
                     return {'saved': full, 'file': str(path), 'bytes': path.stat().st_size,
-                            'output': result.get('output'), 'note': 'Load it in a test with start: {test_save: %s} or '
-                                                                    'fnv_test_save action=load.' % name}
+                            'output': result.get('output'), 'baseline': self._save_baseline(path),
+                            'note': 'Load it in a test with start: {test_save: %s} or fnv_test_save action=load.'
+                                    % name}
                 time.sleep(0.25)
-            raise LiveError('SAVE_FAILED', 'The game did not write %s' % path.name, {'output': result.get('output')})
+            evidence = {'output': result.get('output')}
+            try:        # say why when the engine refused (GetSavingAllowed), not only that no file came
+                gate = self.live.saves_cells.save_gate()
+                evidence['gate'] = {k: gate.get(k) for k in ('verdict', 'allowed', 'firstFailing')}
+            except Exception:  # noqa: BLE001 - the gate is extra evidence only
+                pass
+            raise LiveError('SAVE_FAILED', 'The game did not write %s. Next: fnv_test_save action=gate says which '
+                            'condition refuses the save' % path.name, evidence)
         if action == 'load':
             if not path.exists():
                 raise LiveError('NOT_FOUND', 'No test save %s in %s' % (name, saves))
@@ -660,6 +668,18 @@ class AgentTools:
             ready = self.game.wait_in_game(deadline, pid, start='save:%s' % full)
             return {'loaded': full, **ready}
         raise ValueError('action is save, load, list or delete')
+
+    def _save_baseline(self, path):
+        """Record the save's quest-script variable tables (fnv_save_inspect check reads them later); best effort."""
+        if self.data is None:
+            return None
+        try:
+            from .fnv_save_check import record_baseline
+            b = record_baseline(path, self.data, self.live.project.state_dir, origin='at save')
+            return {'origin': b['origin'], 'quests': {k: {i: v['name'] for i, v in q['variables'].items()}
+                                                      for k, q in b['quests'].items()}}
+        except Exception as e:  # noqa: BLE001 - a baseline never fails the save
+            return {'error': str(e)[:200]}
 
     # ================================================================== fnv_crash history
     def crash_history(self, limit=40, include_shutdown=True):

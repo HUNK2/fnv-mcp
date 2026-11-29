@@ -282,20 +282,23 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
               'max_steps': 'Cap on the number of statements recorded; leave null for the default limit.',
               'args': 'For action=call: the arguments, as numbers, floats, or form / reference names for pointers.',
               'this': 'For action=call: the object for a thiscall, as a reference name or spec.'},
+ 'fnv_cell_grid': {'action': 'grid (default), reset or stream.',
+                   'force': 'For reset: mark the cell to reset (full control).',
+                   'limit': 'For stream: rows per page. Default 50.', 'offset': 'For stream: rows to skip.'},
  'fnv_form': {'action': "create makes an empty or cloned form; reload applies a rebuilt plugin's changed fields to "
                         "live forms; changes lists what this session made; bytes decodes a live form's record bytes; "
-                        'delete removes a form made this session.',
+                        'delete removes a form made this session; pending: its change flags.',
               'type': 'For create: the four-letter record type of the new empty form, such as STAT, MISC or ARMO.',
               'name': 'For create: the name to give the new form.',
-              'plugin': 'For reload: the plugin name or the path of the rebuilt plugin file to read changed records '
-                        'from.',
-              'records': 'For reload: optional list of records to restrict the reload to.',
-              'since': 'For changes: only report changes after this point in time (a number); leave null for '
-                       'everything this session.'},
+              'plugin': 'For reload: the plugin name or the rebuilt file\'s path.',
+              'records': 'For reload: only these records.',
+              'since': 'For changes: only changes after this time; null: the whole session.'},
  'fnv_form_edit': {'field': "Field path in the form's class layout, such as damage or data.value; nested fields are "
                             'joined with dots.',
                    'as_type': "Write the field as this type instead of the layout's: u8, i8, u16, i16, u32, i32, f32, "
                               'f64, ptr or bool.'},
+ 'fnv_form_live_diff': {'plugin': 'Instead of form: every record of this plugin, worst first.',
+                        'limit': 'For plugin: rows per page. Default 50.', 'offset': 'For plugin: rows to skip.'},
  'fnv_formid_live': {'plugin': 'The plugin file name, such as MyMod.esp (5 to 100 characters).'},
  'fnv_func': {'action': "find (default) searches functions; code shows one function's decomp source; callers and "
                         'callees walk the call graph; strings finds functions whose code contains the query text.',
@@ -646,13 +649,13 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                    'forms': 'Keep only these form ids (hex, optional 0x, up to 8 digits). Omitted shows every changed '
                             'form.',
                    'limit': 'Maximum number of changed forms returned, 1 to 1000. Default 200.'},
- 'fnv_save_inspect': {'types': 'Record types to keep in the changed-form table, as four-letter codes such as QUST, '
-                               'ACHR, REFR. Null shows all types.',
-                      'forms': 'Form ids to keep (hex, optional 0x prefix, up to 8 digits). Null shows every changed '
-                               'form.',
-                      'limit': 'Maximum number of changed forms returned per page.',
-                      'offset': 'Number of changed forms to skip, for paging through the table.',
-                      'screenshot': "If true, also write the save's thumbnail image as a PNG file. Default false."},
+ 'fnv_save_inspect': {'action': 'inspect (default), check or baseline.',
+                      'plugin': 'For check: only this plugin.',
+                      'types': 'Changed-form record types to keep (QUST, ACHR, REFR...). Null: all.',
+                      'forms': 'Form ids to keep (hex). Null: all.',
+                      'limit': 'Changed forms per page.',
+                      'offset': 'Changed forms to skip.',
+                      'screenshot': "If true, write the save's thumbnail as a PNG."},
  'fnv_screenshot': {'name': 'Name for the saved PNG file (letters, digits, _ and -). Default "screen".',
                     'max_width': 'The image is scaled down to at most this width in pixels, 320 to 3840. Default 1280.',
                     'method': "auto (default) tries the engine's own capture, then the window; engine or window forces "
@@ -691,10 +694,10 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
  'fnv_script_hot_swap': {'source': 'The new script source text to compile and swap in.',
                          'force': 'If true, swap even when existing variables would move or disappear (instances keep '
                                   'values by index). Default false refuses.'},
- 'fnv_script_instances': {'script': 'Without of: keep only instances of this script (form id) or quest name.',
-                          'include_variables': "If true (default), include each instance's variables with their "
-                                               'values.',
-                          'limit': 'Maximum number of instances returned, 1 to 300. Default 60.'},
+ 'fnv_script_instances': {'action': 'list (default) or why.',
+                          'script': 'Without of: only this script (form id) or quest name.',
+                          'include_variables': "If true (default), each instance's variables.",
+                          'limit': 'Most instances returned. Default 60.'},
  'fnv_script_lint': {'source': 'The script source text to check, starting with the scn line.',
                      'check_forms': 'If true (default), check that each EditorID exists in an active plugin and has '
                                     'the right record type.'},
@@ -800,9 +803,8 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                         'another (values that differ with the same outcome are listed apart). Default 1.',
               'timeout_seconds': 'Time limit for the scenario run, in seconds. Default 240.',
               'relaunch_on_crash': 'When true (default), the game is relaunched if it crashes during the run.'},
- 'fnv_test_save': {'action': 'list (default), save (the current game), load (waits until gameplay) or delete.',
-                   'name': 'For save, load and delete: the test save name (letters, digits, _ and -); the file gets '
-                           'the prefix fnvmcp_test_.',
+ 'fnv_test_save': {'action': 'list (default), save (the current game), load (waits until gameplay), delete or gate.',
+                   'name': 'For save, load and delete: the test save name; the file gets the prefix fnvmcp_test_.',
                    'timeout_seconds': 'For load: seconds to wait for gameplay, 20 to 600. Default 180.'},
  'fnv_threads': {'action': 'list (default) shows every thread and spin lock; hang samples stacks to say where a frozen '
                            'game is stuck.',

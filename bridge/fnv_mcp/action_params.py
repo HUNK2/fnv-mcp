@@ -238,6 +238,16 @@ ACTION_PARAMS = {
         'queue': {'seconds', 'limit', 'allow_unproven'},
         # ---- end task 2 ----
     }},
+    # TOOL-BUILD-PLAN task 4 (saves, scripts, cells)
+    'fnv_script_instances': {'actions': {'list': {'of', 'script', 'include_variables', 'limit'}, 'why': {'of'}}},
+    'fnv_test_save': {'actions': {'save': {'name'}, 'load': {'name', 'timeout_seconds'}, 'list': set(),
+                                  'delete': {'name'}, 'gate': set()}},
+    'fnv_cell_grid': {'actions': {'grid': set(), 'reset': {'cell', 'force'}, 'stream': {'limit', 'offset'}}},
+    'fnv_save_inspect': {'common': {'save'}, 'actions': {
+        'inspect': {'types', 'forms', 'limit', 'offset', 'screenshot'},
+        'check': {'plugin'},
+        'baseline': set(),
+    }},
 }
 
 
