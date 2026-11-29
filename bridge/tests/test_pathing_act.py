@@ -64,7 +64,7 @@ class FakeAI:
         self.walk = walk or []
         self.points = points
         self.journal = Journal()
-        mem = {ACTOR + 0x190: MOVER, ACTOR + 0x40: CELL, CELL + 0xC0: WORLD, MOVER + 0x28: ACTOR}
+        mem = {ACTOR + 0x190: MOVER, ACTOR + 0x68: 0x6000, ACTOR + 0x40: CELL, CELL + 0xC0: WORLD, MOVER + 0x28: ACTOR}
         flags = cell_flags
         ai = self
 
@@ -251,6 +251,54 @@ class GotoTests(unittest.TestCase):
         self.assertEqual(e.exception.code, 'NO_MOVER')
         self.assertFalse([c for c in ai.calls if c[0] == 'call'])
 
+    # live 2026-11-30: a sandboxing package took the goal back within 0.4 s; goto must say so, not claim a walk
+    @staticmethod
+    def req(x, y, state='path received'):
+        return {'mover': {'state': state}, 'request': {'destination': {'position': {'x': x, 'y': y, 'z': 0.0}}}}
+
+    def test_goto_reports_the_package_taking_the_goal_back(self):
+        gone = {'mover': {'state': 'idle'}}
+        ai = FakeAI(pos=(900.0, 0.0, 0.0), pathings=[self.req(10, 20), gone, gone])
+        ai.live.values = lambda exprs, ptr: ['0010663C']
+        out = tools(ai).goto('npc', position=[10, 20, 0])
+        self.assertTrue(out['accepted'])
+        self.assertTrue(out['takenBack'])
+        self.assertFalse(out['arrived'])
+        self.assertEqual(out['package'], '0010663C')
+        self.assertIn('took it back', out['verdict'])
+
+    def test_goto_with_seconds_waits_for_the_arrival(self):
+        walk = [(0, 0, 0), (100, 0, 0), (200, 0, 0), (290, 0, 0)]
+        ai = FakeAI(walk=walk, pathings=[self.req(300, 0)])
+        out = tools(ai).goto('npc', position=[300, 0, 0], seconds=10)
+        self.assertTrue(out['arrived'])
+        self.assertFalse(out['takenBack'])
+        self.assertIn('arrived', out['verdict'])
+
+    def test_goto_without_arrival_says_it_is_still_walking(self):
+        ai = FakeAI(pathings=[self.req(1000, 0)])
+        out = tools(ai).goto('npc', position=[1000, 0, 0])
+        self.assertFalse(out['arrived'])
+        self.assertIn('has not arrived', out['verdict'])
+        self.assertLessEqual(out['watchedSeconds'], pa.GOTO_WATCH + 0.25)
+
+    def test_a_goal_far_overhead_ends_under_it(self):
+        # live: a goal 600 over the floor; the request ended with the actor under it
+        gone = {'mover': {'state': 'idle'}}
+        ai = FakeAI(pos=(10.0, 20.0, 0.0), pathings=[self.req(10, 20), gone, gone])
+        out = tools(ai).goto('npc', position=[10, 20, 600], seconds=5)
+        self.assertFalse(out['arrived'])
+        self.assertFalse(out['takenBack'])
+        self.assertIn('under the goal', out['verdict'])
+
+    def test_an_npc_without_a_process_is_refused_before_the_call(self):
+        ai = FakeAI()
+        ai.live.u32s = lambda addrs: [MOVER if a == ACTOR + 0x190 else 0 for a in addrs]
+        with self.assertRaises(Exception) as e:
+            tools(ai).goto('npc', to='door')
+        self.assertEqual(e.exception.code, 'NO_PROCESS')
+        self.assertFalse([c for c in ai.calls if c[0] == 'call'])
+
     def test_player_is_refused(self):
         ai = FakeAI()
         ai._actor = lambda s: {'ptr': ACTOR, 'formId': '14', 'class': 'PlayerCharacter'}
@@ -286,14 +334,24 @@ class RecordTests(unittest.TestCase):
         self.assertEqual((s['goals'], s['builds'], s['failedBuilds'], s['buildMsMax']), (1, 2, 1, 40.0))
 
     def test_actor_filter_and_unproven_hooks(self):
-        ai = FakeAI(records={'fnvmcp_path_result': [record(1, 10, ecx=MOVER, args=(3,), ret=0)]})
+        # the request is the goal's (one goal 1 ms before it); another actor's build after no goal is dropped
+        ai = FakeAI(records={
+            'fnvmcp_path_goal': [record(1, 1000, ecx=MOVER, args=(0, CELL, WORLD, 0), snap=(fw(9.0), 0, 0))],
+            'fnvmcp_path_request': [record(1, 2000, args=(0x7000,), snap=[0] * 4 + [fw(1.0), fw(2.0), fw(3.0)]
+                                           + [0] * 7 + [fw(9.0), 0, 0])],
+            'fnvmcp_path_build': [record(1, 2100, ret=1, ms=1.0), record(2, 900000, ret=1, ms=1.0)]})
         out = tools(ai).record(seconds=1, actor='npc', allow_unproven=True)
         filters = {h[1]: h[4] for h in ai.hooked}
         self.assertEqual(filters['fnvmcp_path_goal'], (pa.SEL_ECX, MOVER))
-        self.assertEqual(filters['fnvmcp_path_build'], (pa.SEL_ARG[0], ACTOR))
+        self.assertEqual(filters['fnvmcp_path_build'], (0, 0))   # no actor argument: filtered in the bridge
+        self.assertEqual({h[1]: h[3] for h in ai.hooked}['fnvmcp_path_build'], (pa.SEL_ECX, 8))
         self.assertEqual(filters['fnvmcp_path_request'], (0, 0))
-        self.assertEqual(len(ai.hooked), 5)
-        self.assertEqual(out['rows'][0]['meaning'], 'cannot use door')
+        self.assertEqual(len(ai.hooked), 4)                    # no HandlePathResult: code 0 on every call live
+        self.assertEqual([r['kind'] for r in out['rows']], ['goal', 'request', 'build'])
+        request = out['rows'][1]
+        self.assertEqual((request['origin'], request['destination']), ([1.0, 2.0, 3.0], [9.0, 0.0, 0.0]))
+        self.assertEqual(request['actor'], {'formId': '%08X' % ACTOR})
+        self.assertEqual(out['rows'][2]['actor'], {'formId': '%08X' % ACTOR})
 
     def test_a_failed_hook_removes_the_ones_placed(self):
         ai = FakeAI()
@@ -431,7 +489,8 @@ class RouteTests(unittest.TestCase):
         out = tools(ai).route('door')
         self.assertIn('breaks', out['verdict'])
         self.assertFalse(out['segments'][-1]['found'])
-        self.assertTrue(out['output'][4].startswith('Could not find navmesh path from Door'))
+        self.assertEqual(out['output'][4], 'Could not find navmesh path from Door ? (?) to Goal')
+        self.assertFalse(out['found'])
 
     def test_no_print_hook_no_command(self):
         ai = FakeAI(console_out=PRINTS_OK)
@@ -490,6 +549,15 @@ class CompareTests(unittest.TestCase):
         self.assertIsNone(out['expectedSource'])
         self.assertIn('No expected path', out['verdict'])
 
+    def test_the_package_taking_the_goal_back_ends_compare(self):
+        moving = self.solution('moving', [[0, 0, 0], [1000, 0, 0]], (1000, 0))
+        gone = {'mover': {'state': 'idle'}}
+        ai = FakeAI(walk=[(0, 0, 0)] * 100, pathings=[{}, moving, gone, gone, gone])
+        out = tools(ai).compare('npc', position=[1000, 0, 0], seconds=10)
+        self.assertIsNotNone(out['takenBackAfter'])
+        self.assertLess(out['samples'], 10)
+        self.assertIn('took the goal back', out['verdict'])
+
     def test_a_refused_goal_ends_at_once(self):
         ai = FakeAI(eax='0x00000000', walk=[(0, 0, 0)] * 100)
         out = tools(ai).compare('npc', position=[1000, 0, 0], seconds=10)
@@ -525,7 +593,7 @@ class HelperAndRegistrationTests(unittest.TestCase):
     def test_every_address_is_a_recorded_fact(self):
         addresses = {f.get('address') for f in PATH_ACT_FACTS.values()}
         for a in (pa.SET_PATHFINDING_GOAL, pa.SET_PATHFINDING_GOAL_REF, pa.MOVER_SET_GOAL, pa.MOVER_SET_GOAL_ANGLE,
-                  pa.BUILD_DETAILED_PATH, pa.PATHING_BUILD_PATH, pa.HANDLE_PATH_RESULT, pa.CALC_LOW_PATH):
+                  pa.BUILD_DETAILED_PATH, pa.PATHING_BUILD_PATH, pa.CALC_LOW_PATH):
             self.assertIn(a, addresses, hex(a))
         for name, f in PATH_ACT_FACTS.items():
             self.assertIn('live', f, name)

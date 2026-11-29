@@ -4,8 +4,8 @@
            the main thread through a guarded companion call. fnv_actor_control move_to teleports; this walks.
 - record   hooks the path requests and builds for a few seconds (observe-only watch hooks, removed when the call
            ends): ActorMover::SetGoal / SetGoalAndAngle (who asked for which goal) and PathBuilder::BuildDetailedPath
-           (how long each build took, did it work). allow_unproven adds Pathing::BuildPath (every request type) and
-           ActorMover::HandlePathResult (the failure code the engine does not store).
+           (how long each build took, did it work). allow_unproven adds Pathing::BuildPath (every request: its
+           origin and destination). No failure code: ActorMover::HandlePathResult got code 0 on every call live.
 - route    runs the engine's own CalcLowPathToPoint console command (proven Execute pointer): the door chain from the
            player to a reference and the first segment that has no navmesh path, parsed from what it prints.
 - compare  goto plus record plus position samples: the path the engine built (or `expected`) against the one the
@@ -28,32 +28,37 @@ SET_PATHFINDING_GOAL = 0x008B3690       # Actor::SetPathfindingGoal(const NiPoin
 SET_PATHFINDING_GOAL_REF = 0x008B36F0   # Actor::SetPathfindingGoal(TESObjectREFR*, radius, avoid) (proven)
 MOVER_SET_GOAL = 0x009DBA50             # ActorMover::SetGoal(pos*, cell, world, radius, avoid) (proven)
 MOVER_SET_GOAL_ANGLE = 0x009DBB60       # ActorMover::SetGoalAndAngle(pos*, cell, world, angle, radius, avoid) (proven)
-BUILD_DETAILED_PATH = 0x006CA0E0        # PathBuilder::BuildDetailedPath(Actor*, segment) (proven)
+BUILD_DETAILED_PATH = 0x006CA0E0        # PathBuilder::BuildDetailedPath (proven; thiscall on the builder)
 PATHING_BUILD_PATH = 0x006D0900         # Pathing::BuildPath(request, solution) (decomp-name-only)
-HANDLE_PATH_RESULT = 0x009DC5E0         # ActorMover::HandlePathResult(int code) (decomp-name-only)
+# ActorMover::HandlePathResult 0x009DC5E0 (int code, 1..6) is not hooked: live (2026-11-30) it ran every frame per
+# moving actor with code 0, and no other code came in 12 builds (3 failed), so it gives no failure codes.
 CALC_LOW_PATH = 0x005C25F0              # Cmd_CalcLowPathToPoint_Execute (proven; command record 0x0118EF48)
 
 ACTOR_MOVER = 0x190        # Actor -> ActorMover*
+ACTOR_PROCESS = 0x68       # MobileObject -> BaseProcess* (fnv_facts MobileObject.baseProcess, checked)
 MOVER_ACTOR = 0x28         # ActorMover -> Actor* (pushed as SetupPathingRequest's actor in 0x009DBA50)
 REFR_POS = 0x30            # TESObjectREFR position x, y, z
 REFR_CELL = 0x40           # TESObjectREFR parent cell
 CELL_FLAGS = 0x24          # TESObjectCELL flags byte, bit 0 interior
 CELL_WORLD = 0xC0          # TESObjectCELL world space (exteriors)
+BUILD_AFTER = 0.005        # a build starting this soon (s) after one goal is that goal's build (live: < 0.2 ms)
 SAME_GOAL = 32.0           # a request destination this close (x, y) to the goal is the goal's request
+ARRIVE = 64.0              # goto with radius 0: arrived within this (x, y); the engine stopped 41 short live
+GOAL_Z_TOLERANCE = 180.0   # PathingRequest goal Z tolerance (+0x70, read 180 live): over it is not arrived
+GOTO_WATCH = 1.0           # goto without seconds watches this long for its package taking the goal back
 GOAL_BUFFER = 0xC40        # agent scratch offset for the NiPoint3 goal, 12 bytes (integration: fnv_navmesh uses 0xC00..0xC0C)
 
 SEL_ECX = 1
 SEL_ARG = {i: 2 + i for i in range(8)}
 PREFIX = 'fnvmcp_path_'
-RESULT_CODES = {1: 'cannot move', 2: 'cannot reach height', 3: 'cannot use door', 4: 'fell off path',
-                5: 'path ok', 6: 'path ok (incomplete, more to build)'}
 # (kind, address, nargs, snapshot (selector, bytes), filter on: 'mover' | 'actor' | None, proven)
 HOOKS = (
     ('goal', MOVER_SET_GOAL, 5, (SEL_ARG[0], 12), 'mover', True),
     ('goal_angle', MOVER_SET_GOAL_ANGLE, 6, (SEL_ARG[0], 12), 'mover', True),
-    ('build', BUILD_DETAILED_PATH, 2, (0, 0), 'actor', True),
+    # thiscall on a PathBuilder (ecx; +4 its PathingSolution), run on the pathing task threads; both stack args
+    # were 0 live (2026-11-30) and solutions are pooled, so the actor comes from the goal that started it (BUILD_AFTER)
+    ('build', BUILD_DETAILED_PATH, 2, (SEL_ECX, 8), None, True),
     ('request', PATHING_BUILD_PATH, 2, (SEL_ARG[0], 96), None, False),
-    ('result', HANDLE_PATH_RESULT, 1, (0, 0), 'mover', False),
 )
 BUCKETS_MS = (0.1, 0.5, 1, 2, 5, 10, 20, 50, 100)
 LOST_NOTE = (' %d records were lost (the 4096-entry hook ring was overwritten or a record was torn): the counts are '
@@ -61,11 +66,12 @@ LOST_NOTE = (' %d records were lost (the 4096-entry hook ring was overwritten or
 PRINT_TO_CONSOLE = 0x00703C00           # PrintToConsole(fmt, ...) (proven), cdecl varargs
 CALC_LOW_PATH_END = 0x005C341F          # the command body's last byte (its ret)
 ROUTE_PRINT_LABEL = 'fnvmcp_route_print'
+# format strings the command prints with no arguments (decomp Cmd_CalcLowPathToPoint_Execute, seen live 2026-11-30)
+ARGLESS = ('Could not find navmesh path from Door %s (0x%08x) to Goal',)
 _RE_SPEC = re.compile(r'%([-+ #0]*)(\d*)(?:\.(\d+))?(?:ll|l|h)?([sdiuxXfgc%])')
 USES = ['ActorMover::SetGoal 0x009DBA50 (proven)', 'ActorMover::SetGoalAndAngle 0x009DBB60 (proven)',
         'PathBuilder::BuildDetailedPath 0x006CA0E0 (proven)']
-USES_UNPROVEN = ['Pathing::BuildPath 0x006D0900 (decomp-name-only)',
-                 'ActorMover::HandlePathResult 0x009DC5E0 (decomp-name-only)']
+USES_UNPROVEN = ['Pathing::BuildPath 0x006D0900 (decomp-name-only)']
 
 
 def _f(bits):
@@ -187,7 +193,7 @@ def parse_route(lines):
             continue
         out['unparsed'].append(line)
     if out['found'] is None and out['segments']:
-        out['found'] = True
+        out['found'] = all(s['found'] for s in out['segments'])     # a broken segment: no full route
     return out
 
 
@@ -217,8 +223,14 @@ class PathActTools:
         if a.get('class') == 'PlayerCharacter':
             raise ConvError('NOT_AN_NPC', 'goto moves NPCs; the player has no package-driven mover. Next: use '
                             'fnv_play goto to walk the player.')
-        mover = self.live.u32s([a['ptr'] + ACTOR_MOVER])[0]
+        mover, process = self.live.u32s([a['ptr'] + ACTOR_MOVER, a['ptr'] + ACTOR_PROCESS])
         a['mover'] = mover or 0
+        if a['mover'] and not process:
+            # live 2026-11-30: a disabled NPC (an initially disabled Trudy) keeps its mover but has no process; the
+            # ref overload then read null (a guarded fault) and the position overload returned false
+            raise ConvError('NO_PROCESS', '%s has no AI process: it is disabled or not loaded, so it cannot walk. '
+                            'Next: pick an enabled NPC near the player (fnv_actor_ai shows processLevel).'
+                            % a['formId'])
         return a
 
     def _pos(self, ptr):
@@ -233,7 +245,7 @@ class PathActTools:
         return p
 
     # ================================================================== goto
-    def goto(self, actor, to=None, position=None, radius=None):
+    def goto(self, actor, to=None, position=None, radius=None, seconds=None, watch=True):
         self.live.in_game()
         if (to is None) == (position is None):
             raise ValueError('goto needs exactly one goal: to (a reference) or position [x, y, z]')
@@ -280,18 +292,111 @@ class PathActTools:
         mover = (after or {}).get('mover')
         state = (mover or {}).get('state')
         dest = (((after or {}).get('request') or {}).get('destination') or {}).get('position')
-        text = ('%s is pathing to the goal (mover: %s).' % (a['formId'], state) if accepted else
-                'The engine did not accept the goal for %s.' % a['formId'])
-        reason = ("Actor::SetPathfindingGoal (the engine's own call) set the mover's goal; the actor's package can "
-                  'replace it at its next evaluation. Watch it with fnv_pathing action=actor, or use action=compare.'
-                  if accepted else 'ActorMover::SetGoal returned false: the request was not queued.')
-        return verdict(text, reason, actor=a['formId'], goal=goal, radius=rad, accepted=accepted,
-                       mover=mover, requestDestination=dest, journalId=entry['id'], undoable=True,
-                       uses=['Actor::SetPathfindingGoal 0x%08X (proven)' % fn,
-                             'Actor+0x190 mover, REFR+0x40 cell, CELL+0x24 interior bit, CELL+0xC0 world (decomp)'])
+        common = dict(actor=a['formId'], goal=goal, radius=rad, accepted=accepted, journalId=entry['id'],
+                      undoable=True,
+                      uses=['Actor::SetPathfindingGoal 0x%08X (proven)' % fn,
+                            'Actor+0x190 mover, REFR+0x40 cell, CELL+0x24 interior bit, CELL+0xC0 world (decomp)'])
+        if not accepted:
+            return verdict('The engine did not accept the goal for %s.' % a['formId'],
+                           'ActorMover::SetGoal returned false: the request was not queued.',
+                           mover=mover, requestDestination=dest, **common)
+        if not watch:       # compare watches the walk itself
+            return verdict('%s is pathing to the goal (mover: %s).' % (a['formId'], state), 'Set; not watched.',
+                           mover=mover, requestDestination=dest, **common)
+        w = self._watch_goal(a, actor, goal['position'], rad, seconds, after)
+        dist = w['finalDistance']
+        if w['arrived']:
+            text = '%s arrived at the goal after %ss.' % (a['formId'], w['arrivalSeconds'])
+            reason = 'Its position came within %g units (x, y) of the goal.' % w['arriveWithin']
+        elif w['stoppedOffHeight'] is not None:
+            dz = w['heightDifference']
+            text = ('%s stopped %.0f units %s the goal after %ss: its path ends there, it cannot reach the goal.'
+                    % (a['formId'], abs(dz), 'under' if dz > 0 else 'over', w['stoppedOffHeight']))
+            reason = ('The goal is within %g units (x, y) but more than the goal Z tolerance %.0f away in height; the '
+                      'request allows an incomplete path, so the engine walked it to the nearest point and ended the '
+                      'request (live 2026-11-30: a goal 600 over the floor).' % (w['arriveWithin'], GOAL_Z_TOLERANCE))
+        elif w['takenBack']:
+            text = ('The engine accepted the goal, but the package of %s took it back after about %ss: it is not '
+                    'walking there (%s units away).' % (a['formId'], w['takenBackAfter'], dist))
+            reason = ("Its package (%s) replaced the mover's goal at its next update. Setting the goal again does not "
+                      'hold it (live 2026-11-30: a sandboxing settler dropped it within 0.4 s every time; '
+                      'remove_package removes script packages only). Next: pick an NPC standing idle, or give it a '
+                      'script package '
+                      'that walks there (fnv_actor_control action=add_package).' % (w['package'] or 'unknown'))
+        else:
+            text = ('%s is walking to the goal: %s units left after %ss (mover: %s); it has not arrived yet.'
+                    % (a['formId'], dist, w['watched'], w['state']))
+            reason = ('The goal is still its request, but its package can still replace it. Next: goto with seconds '
+                      'waits for the arrival; fnv_pathing action=actor or action=compare watch it.')
+            if abs(w['heightDifference'] or 0) > GOAL_Z_TOLERANCE:
+                reason = ('The goal is %.0f units %s it, more than the goal Z tolerance %.0f: the request allows an '
+                          'incomplete path (live: the build failed and it walked toward the point anyway), so it '
+                          'cannot arrive. ' % (abs(w['heightDifference']), 'above' if w['heightDifference'] > 0
+                                               else 'below', GOAL_Z_TOLERANCE)) + reason
+        return verdict(text, reason, mover=w['mover'] or mover, requestDestination=w['dest'] or dest,
+                       arrived=w['arrived'], arrivalSeconds=w['arrivalSeconds'], finalDistance=dist,
+                       heightDifference=w['heightDifference'], takenBack=w['takenBack'],
+                       takenBackAfter=w['takenBackAfter'], package=w['package'],
+                       watchedSeconds=w['watched'], **common)
+
+    @staticmethod
+    def _dest_is(dest, goal):
+        """True: the request destination is this goal; False: another one or no request; None: unknown."""
+        if not dest:
+            return False
+        if dest.get('x') is None or dest.get('y') is None or not goal:
+            return None
+        return math.hypot(dest['x'] - goal[0], dest['y'] - goal[1]) <= SAME_GOAL
+
+    def _watch_goal(self, a, actor, goal, rad, seconds, first):
+        """After goto: watch for the arrival, or for the package taking the goal back (no request, or one with
+        another destination, in two reads in a row). seconds None is a short window (GOTO_WATCH); live the
+        take-back came within 0.4 s."""
+        window = float(seconds) if seconds is not None else GOTO_WATCH
+        within = rad if rad > 0 else ARRIVE
+        start = self.clock()
+        out = {'arrived': False, 'arrivalSeconds': None, 'finalDistance': None, 'takenBack': False,
+               'takenBackAfter': None, 'package': None, 'watched': None, 'state': None, 'mover': None,
+               'dest': None, 'arriveWithin': within, 'heightDifference': None, 'stoppedOffHeight': None}
+        info, misses = first, 0
+        while True:
+            t = round(self.clock() - start, 2)
+            info = info or {}
+            out['mover'] = info.get('mover')
+            out['state'] = (out['mover'] or {}).get('state')
+            out['dest'] = ((info.get('request') or {}).get('destination') or {}).get('position')
+            p = self._pos(a['ptr'])
+            if p is not None and goal:
+                out['finalDistance'] = round(math.hypot(p[0] - goal[0], p[1] - goal[1]), 1)
+                out['heightDifference'] = round(goal[2] - p[2], 1) if len(goal) > 2 else None
+                if out['finalDistance'] <= within and abs(out['heightDifference'] or 0) <= GOAL_Z_TOLERANCE:
+                    out['arrived'], out['arrivalSeconds'] = True, t
+                    break
+            if self._dest_is(out['dest'], goal) is False:
+                misses += 1
+                if misses >= 2:
+                    if out['finalDistance'] is not None and out['finalDistance'] <= within:
+                        out['stoppedOffHeight'] = t     # its path ended under (or over) a goal it cannot reach
+                    else:
+                        out['takenBack'], out['takenBackAfter'] = True, t
+                    break
+            else:
+                misses = 0
+            if t >= window:
+                break
+            self.sleep(0.25)
+            info = self._mover_state(actor)
+        out['watched'] = round(self.clock() - start, 2)
+        if out['takenBack']:
+            try:
+                out['package'] = self.live.values(['GetCurrentPackage'], a['ptr'])[0]
+            except Exception:  # noqa: BLE001 - the package is context only
+                out['package'] = None
+        return out
 
     # ================================================================== record (hook plumbing)
     def _start(self, actor_ptr=None, mover=None, allow_unproven=False):
+        self._only = (actor_ptr, mover) if actor_ptr else None    # builds are filtered here, not in the hook
         hooks = {}
         try:
             for kind, address, nargs, snap, on, proven in HOOKS:
@@ -313,8 +418,9 @@ class PathActTools:
         failed = [kind for kind, (h, _) in hooks.items() if not self.ai._unhook(h)]
         return failed
 
-    def _collect(self, hooks, t_origin=None):
-        """Decode the records of every hook into events sorted by time; (events, lost)."""
+    def _collect(self, hooks, t_origin=None, goals_since=None):
+        """Decode the records of every hook into events sorted by time; (events, lost). goals_since {kind: seq}:
+        goal records read earlier that still name the actor of a build in this read."""
         raw, lost, freq = [], 0, None
         for kind, (h, since) in hooks.items():
             seq, records, n_lost = self.agent.deep.records(h, since, limit=4096)
@@ -326,9 +432,29 @@ class PathActTools:
         if not raw:
             return [], lost
         t0 = t_origin if t_origin is not None else min(r[6] | (r[7] << 32) for _, r in raw)
-        movers = sorted({r[3] for kind, r in raw if kind in ('goal', 'goal_angle', 'result') and r[3]})
+        only = getattr(self, '_only', None)
+        movers = sorted({r[3] for kind, r in raw if kind in ('goal', 'goal_angle') and r[3]})
         mover_actor = dict(zip(movers, self.live.u32s([m + MOVER_ACTOR for m in movers]))) if movers else {}
-        actors = set(mover_actor.values()) | {r[12] for kind, r in raw if kind == 'build'}
+        # a build has no actor argument: it is the build of the goal set just before it (one goal in BUILD_AFTER)
+        tick = lambda r: r[6] | (r[7] << 32)  # noqa: E731
+        goal_recs = [(kind, r) for kind, r in raw if kind in ('goal', 'goal_angle')]
+        for kind, since in (goals_since or {}).items():
+            if kind in ('goal', 'goal_angle') and kind in hooks and since < hooks[kind][1]:
+                goal_recs += [(kind, r) for r in self.agent.deep.records(hooks[kind][0], since, limit=4096)[1]
+                              if r[0] <= hooks[kind][1]]
+        extra = sorted({r[3] for _, r in goal_recs if r[3]} - set(mover_actor))
+        if extra:
+            mover_actor.update(zip(extra, self.live.u32s([m + MOVER_ACTOR for m in extra])))
+        goal_ticks = sorted((tick(r), mover_actor.get(r[3])) for _, r in goal_recs)
+        after = BUILD_AFTER * freq
+
+        def build_actor(r):
+            near = [a for t, a in goal_ticks if 0 <= tick(r) - t <= after]
+            return near[0] if len(set(near)) == 1 else None
+        build_of = {id(r): build_actor(r) for kind, r in raw if kind in ('build', 'request')}
+        if only:
+            raw = [(kind, r) for kind, r in raw if kind not in ('build', 'request') or build_of[id(r)] == only[0]]
+        actors = set(mover_actor.values())
         names = self.ai._names([p for p in actors if p])
         events = []
         for kind, r in raw:
@@ -345,16 +471,15 @@ class PathActTools:
                 if kind == 'goal_angle':
                     ev['angle'] = _r(_f(r[15]), 3)
             elif kind == 'build':
-                ev.update(actor=names(r[12]) if r[12] else None, actorPtr=r[12], segment=r[13],
+                actor = build_of.get(id(r))
+                ev.update(actor=names(actor) if actor else None, actorPtr=actor, solution='0x%08X' % r[25],
                           ok=bool(r[8] & 0xFF) if done else None)
             elif kind == 'request':
                 # snapshot of the request: vtable +0, origin position +0x10, destination position +0x38
-                ev.update(request='0x%08X' % r[12], vtable='0x%08X' % r[24], origin=_xyz(r[28:31]),
+                actor = build_of.get(id(r))
+                ev.update(actor=names(actor) if actor else None, actorPtr=actor, request='0x%08X' % r[12],
+                          vtable='0x%08X' % r[24], origin=_xyz(r[28:31]),
                           destination=_xyz(r[38:41]), ok=bool(r[8] & 0xFF) if done else None)
-            elif kind == 'result':
-                actor = mover_actor.get(r[3])
-                ev.update(actor=names(actor) if actor else None, actorPtr=actor, code=r[12],
-                          meaning=RESULT_CODES.get(r[12]), failed=1 <= r[12] <= 4)
             events.append(ev)
         events.sort(key=lambda e: e['t'])
         return events, lost
@@ -365,7 +490,7 @@ class PathActTools:
         for e in events:
             key = e.get('actorPtr')
             s = by.setdefault(key, {'actor': e.get('actor'), 'goals': 0, 'builds': 0, 'failedBuilds': 0,
-                                    'buildMsTotal': 0.0, 'buildMsMax': None, 'failures': []})
+                                    'buildMsTotal': 0.0, 'buildMsMax': None})
             if e['kind'] in ('goal', 'goal_angle'):
                 s['goals'] += 1
             elif e['kind'] == 'build':
@@ -375,8 +500,6 @@ class PathActTools:
                 if e.get('ms') is not None:
                     s['buildMsTotal'] = round(s['buildMsTotal'] + e['ms'], 3)
                     s['buildMsMax'] = e['ms'] if s['buildMsMax'] is None else max(s['buildMsMax'], e['ms'])
-            elif e['kind'] == 'result' and e.get('failed'):
-                s['failures'].append(e.get('meaning'))
         return [s for k, s in by.items() if k is not None or s['goals'] or s['builds']]
 
     def _record_window(self, seconds, actor=None, allow_unproven=False):
@@ -433,7 +556,8 @@ class PathActTools:
     def record_read(self, limit=50, offset=0):
         self.live.in_game()
         hooks, rec = self._recording()
-        events, lost = self._collect({k: (h, rec['read'].get(k, 0)) for k, h in hooks.items()})
+        events, lost = self._collect({k: (h, rec['read'].get(k, 0)) for k, h in hooks.items()},
+                                     goals_since=rec['start'])
         rec['read'] = {k: self.ai._seq(h) for k, h in hooks.items()}
         return self._record_out(rec['actor'], events, lost, self._elapsed(rec), rec['unproven'], [], limit, offset,
                                 'since the last read')
@@ -442,7 +566,8 @@ class PathActTools:
         self.live.in_game()
         hooks, rec = self._recording()
         try:
-            events, lost = self._collect({k: (h, rec['read'].get(k, 0)) for k, h in hooks.items()})
+            events, lost = self._collect({k: (h, rec['read'].get(k, 0)) for k, h in hooks.items()},
+                                     goals_since=rec['start'])
         finally:
             failed = [k for k, h in hooks.items() if not self.ai._unhook(h)]
             self._rec = None
@@ -462,12 +587,12 @@ class PathActTools:
     def _record_out(self, actor, events, lost, seconds, allow_unproven, failed, limit, offset, window):
         summary = self._summary(events)
         builds = [e for e in events if e['kind'] == 'build']
-        fails = [e for e in events if (e['kind'] == 'build' and e.get('ok') is False) or e.get('failed')]
+        fails = [e for e in events if e['kind'] in ('build', 'request') and e.get('ok') is False]
         text = ('%d path goals and %d path builds %s%s.' % (sum(1 for e in events if e['kind'].startswith('goal')),
                                                             len(builds), window, ' for %s' % actor if actor else ''))
         reason = ('%d failed.' % len(fails) if fails else 'None failed.') + (
-            '' if allow_unproven else ' Failure codes and request types need allow_unproven=true '
-                                      '(Pathing::BuildPath and ActorMover::HandlePathResult are decomp names only).')
+            '' if allow_unproven else ' Request origins and destinations need allow_unproven=true '
+                                      '(Pathing::BuildPath is a decomp name only).')
         if lost:
             reason += LOST_NOTE % lost
         out = verdict(text, reason, seconds=seconds, actor=actor, summary=summary,
@@ -514,7 +639,7 @@ class PathActTools:
                       totalMs=round(sum(ms), 3) if ms else None, p50Ms=_percentile(ms, 0.5),
                       p95Ms=_percentile(ms, 0.95), maxMs=max(ms) if ms else None, histogram=histogram(ms),
                       requestHistogram=histogram(requests) if allow_unproven else None,
-                      slowest=[{k: e.get(k) for k in ('t', 'actor', 'segment', 'ms', 'ok', 'thread')} for e in slow],
+                      slowest=[{k: e.get(k) for k in ('t', 'actor', 'solution', 'ms', 'ok', 'thread')} for e in slow],
                       pathManager=None,
                       pathManagerNote='The PathManagerImpl queue (pending count, pause state) is not read: its layout is '
                                       'not checked. v1 is the build-time histogram from record.',
@@ -538,10 +663,11 @@ class PathActTools:
         segs = parsed['segments']
         doors = [s['door'] for s in segs if s.get('door')]
         first_break = next((s for s in segs if not s['found']), None)
-        if parsed['found'] is False:
+        if parsed['found'] is False and first_break is None:
             text = 'No door path from the player to %s.' % goal.get('formId')
             reason = ("The engine's BuildPathWithDoors found no chain of doors and cells between the two places "
-                      '(no navmesh, unconnected navmeshes, or no teleport door between the cells).')
+                      '(no navmesh, unconnected navmeshes, no teleport door between the cells, or every door on the '
+                      'way locked: the command does not ignore locks; live, locking both saloon doors gave this).')
         elif first_break is not None:
             text = 'The route to %s breaks: %s.' % (goal.get('formId'), first_break['break'])
             reason = ('A door chain exists, but one segment has no navmesh path. The engine says: make sure the '
@@ -603,6 +729,9 @@ class PathActTools:
         """printf of one recorded PrintToConsole call: r[12] format, r[13..19] arguments, r[24..29] snapshot of
         the 4th argument (word r[15])."""
         fmt = self._string(r[12], 200)
+        if fmt in ARGLESS:
+            # the command passes no argument for these: the words are stack garbage (live: a 0x8A byte and 0x44)
+            return fmt.replace('%s', '?').replace('0x%08x', '?')
         words, k = list(r[13:20]), 0
         snap = struct.pack('<6I', *r[24:30]).split(b'\0')[0].decode('latin1')
 
@@ -645,7 +774,8 @@ class PathActTools:
                             'it (fnv_move) or pick a loaded actor.' % a['formId'])
         exp_line = [_point(p) for p in expected] if expected else None
         route = None
-        if to is not None:
+        if to is not None and str(to).lower() not in ('player', '14', '00000014', '0x14'):
+            # the command's route starts at the player: to the player itself it is 0 units (seen live)
             try:
                 route = self.route(to)
             except Exception as e:  # noqa: BLE001 - the door route is context; the walk still runs
@@ -653,8 +783,9 @@ class PathActTools:
         hooks = self._start(a['ptr'], a['mover'], allow_unproven)
         failed = []
         samples, engine_points, state = [], None, None
+        seen_goal, misses, taken_back = False, 0, None
         try:
-            went = self.goto(actor, to=to, position=position, radius=radius)
+            went = self.goto(actor, to=to, position=position, radius=radius, watch=False)
             goal = went['goal']['position']
             arrive = float(radius) if radius else tol
             start = self.clock()
@@ -678,7 +809,13 @@ class PathActTools:
                             and dest.get('x') is not None and dest.get('y') is not None
                             and math.hypot(dest['x'] - goal[0], dest['y'] - goal[1]) <= SAME_GOAL):
                         engine_points = pts
-                if inside >= 2 or state == 'path failed' or t >= seconds or not went['accepted']:
+                    mine = self._dest_is(dest, goal)
+                    seen_goal = seen_goal or bool(mine)
+                    misses = misses + 1 if (seen_goal and mine is False) else 0
+                    if misses >= 2 and not inside:
+                        taken_back = round(t, 2)    # the package replaced the goal after it was the request
+                if (inside >= 2 or state == 'path failed' or t >= seconds or not went['accepted']
+                        or taken_back is not None):
                     break
                 self.sleep(interval)
             events, lost = self._collect(hooks)
@@ -704,6 +841,12 @@ class PathActTools:
         if not went['accepted']:
             text = 'The engine did not accept the goal for %s.' % a['formId']
             reason = 'ActorMover::SetGoal returned false, so nothing was walked or compared.'
+        elif taken_back is not None and not arrived:
+            text = '%s did not arrive: its package took the goal back after %ss (%s units from the goal).' % (
+                a['formId'], taken_back, None if final_dist is None else round(final_dist))
+            reason = ("The mover's request stopped being this goal before the arrival, so the walk was not compared "
+                      'to the end. Next: pick an NPC standing idle, or give it a script package that walks '
+                      '(fnv_actor_control action=add_package).')
         elif not arrived:
             text = '%s did not arrive within %gs (%s units from the goal).' % (
                 a['formId'], seconds, None if final_dist is None else round(final_dist))
@@ -728,11 +871,11 @@ class PathActTools:
                       expected=[list(p) for p in line] if line else None, walked=thinned,
                       samples=len(samples), maxDeviation=max_dev,
                       meanDeviation=round(sum(devs) / len(devs), 1) if devs else None, tolerance=tol,
-                      arrived=arrived, arrivalSeconds=arrival_t,
+                      arrived=arrived, arrivalSeconds=arrival_t, takenBackAfter=taken_back,
                       finalDistance=None if final_dist is None else round(final_dist, 1),
                       moverState=state, goalsSet=len(goals), repaths=max(0, len(goals) - 1), builds=len(builds),
                       buildMs=round(sum(e['ms'] for e in builds if e.get('ms') is not None), 3) if builds else None,
-                      failures=[e.get('meaning') for e in events if e.get('failed')] or None,
+                      failedBuilds=sum(1 for e in builds if e.get('ok') is False),
                       route=route, journalId=went.get('journalId'), lost=lost,
                       note='Deviation is horizontal (x, y). Pass walked back as expected to test the same route '
                            'again (a regression check); the path random source is not fixed, so small differences '

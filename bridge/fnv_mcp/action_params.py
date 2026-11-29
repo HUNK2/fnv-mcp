@@ -227,7 +227,7 @@ ACTION_PARAMS = {
         'obstacles': {'ref', 'allow_unproven', 'limit', 'offset'},
         # ---- end task 1 ----
         # ---- task 2 (nt-path-act) ----
-        'goto': {'actor', 'to', 'position', 'radius'},
+        'goto': {'actor', 'to', 'position', 'radius', 'seconds'},
         'record': {'actor', 'seconds', 'limit', 'offset', 'allow_unproven'},
         'record_start': {'actor', 'allow_unproven'},
         'record_read': {'limit', 'offset'},

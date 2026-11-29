@@ -2538,14 +2538,14 @@ actor: an actor's path and why it fails. navmesh [position|ref]: the triangle un
 | `ref` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
 | `wait` | number | 0 to 5 | `1.0` | scan: seconds between two position samples. |
 | `to` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
-| `seconds` | number | above 0, up to 60 |  | Watch window (5, compare 10); queue without it reads record_start. |
+| `seconds` | number | above 0, up to 60 |  | Watch window (goto 1, record 5, compare 10); queue without it reads record_start. |
 | `expected` | number[3][] |  |  | compare: path to expect; default the engine one. |
 | `tolerance` | number | above 0, up to 100000 |  | compare: allowed deviation (128). |
 | `position` | number[3] |  |  | [x, y, z] in game units |
 | `radius` | number | 0 to 100000 |  | navmesh: cover and avoid nodes within (512); scan: actors within (2000); goto, compare: arrival radius, 0 = package default. |
 | `limit` | integer | 1 to 500 | `50` | Rows per page. |
 | `offset` | integer | 0 or more | `0` | Rows to skip. |
-| `allow_unproven` | boolean |  | `false` | obstacles ref: also read the obstacle manager; record, compare, queue: also hook BuildPath and HandlePathResult (all unproven). |
+| `allow_unproven` | boolean |  | `false` | obstacles ref: also read the obstacle manager; record, compare, queue: also hook BuildPath (unproven). |
 
 Example:
 

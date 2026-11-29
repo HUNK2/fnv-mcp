@@ -1723,7 +1723,7 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                                              allow_unproven=allow_unproven, limit=limit, offset=offset),
                      # ---- end task 1 ----
                      # ---- pathing act block (task 2, fnv_pathact.py); act by MUTATING_ACTIONS ----
-                     'goto': lambda: path_act.goto(actor, to, position, radius),
+                     'goto': lambda: path_act.goto(actor, to, position, radius, seconds),
                      'record': lambda: path_act.record(seconds, actor, limit, offset, allow_unproven),
                      'record_start': lambda: path_act.record_start(actor, allow_unproven),
                      'record_read': lambda: path_act.record_read(limit, offset),
