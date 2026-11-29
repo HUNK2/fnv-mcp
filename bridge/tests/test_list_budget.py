@@ -24,7 +24,7 @@ from fnv_mcp.server import make_server, toolset_list  # noqa: E402
 from fnv_mcp.toolsets import ALWAYS, CORE_TOOLS, registered  # noqa: E402
 
 BEFORE = 231716          # characters at dc21098, the start of the tool quality pass
-BUDGET = 222400          # 222,360 measured with the task-6 gameplay actions (13 actions on 6 tools, 2026-11-30; text of the touched tools trimmed to fit the 4% floor); the controller sets the final value after the merge; was 221500 (fnv_shader)
+BUDGET = 228100          # 228,078 measured on new-tools after all seven TOOL-BUILD-PLAN merges (2026-11-30: physics, gameplay, render, path-read, path-act, determinism, saves-cells), rounded up to the next 100; was 222400 (task 6), 221500 (fnv_shader)
 CORE_BUDGET = 55800      # the core list of 29: 55,248 measured 2026-11-21 (six engine-loop tools added), about 13,900 tokens
 
 
