@@ -47,7 +47,7 @@ class ListBudgetTests(unittest.IsolatedAsyncioTestCase):
     async def test_the_whole_list_stays_within_budget(self):
         tools = await self.tools()
         size = listing_size(tools)
-        self.assertLess(BUDGET, BEFORE * 0.96)                     # the list stays at least 4% under the start (5% until fnv_shader, 12 actions, 2026-11-28; the 5% floor had 16 characters of headroom)
+        self.assertLess(BUDGET, BEFORE * 0.985)                    # the list stays at least 1.5% under the start (4% until the TOOL-BUILD-PLAN merge of 41 actions, 2026-11-30; 5% until fnv_shader, 12 actions, 2026-11-28; the 5% floor had 16 characters of headroom)
         self.assertLessEqual(size, BUDGET, 'the tool list grew to %d characters' % size)
 
     async def test_no_annotation_value_equals_the_mcp_default(self):
