@@ -165,20 +165,28 @@ def hud_on_top(hud_on, hud_off):
     return n, (reds / n if n else 0), (blues / n if n else 0)
 
 
-def unpaused(c):
-    """Out of the pause menu, and kept out of it while the window has no focus."""
+def unpaused(c, view=None):
+    """Out of the pause menu, and kept out of it while the window has no focus. Returns the camera's view."""
     c.call('fnv_window', {'action': 'unpause'})
     c.call('fnv_window', {'action': 'background'})
     # A still view: a free camera where the player looks, a little up so the sky fills the top, the world frozen
     # (the frame still renders, so effects and shaders still draw; clouds and the idle camera stop moving).
+    # After a relaunch the player does not always face the same way (live 2026-11-29: the export check compared two
+    # different views), so a given view (the camera of the first run) is set exactly: position, yaw and pitch.
     c.call('fnv_camera', {'action': 'pov', 'view': 'first'})
-    c.call('fnv_camera', {'action': 'set', 'pitch': -12, 'freeze': True})
+    if view:
+        c.call('fnv_camera', {'action': 'set', 'position': view['position'], 'yaw': view['yaw'],
+                              'pitch': view['pitch'], 'freeze': True})
+    else:
+        c.call('fnv_camera', {'action': 'set', 'pitch': -12, 'freeze': True})
     time.sleep(1)
+    cam = c.ok('fnv_camera', {'action': 'get'})
+    return {k: cam.get(k) for k in ('position', 'yaw', 'pitch')}
 
 
 def run_live(c):
     s = c.s
-    unpaused(c)
+    view = unpaused(c)
     st = c.ok('fnv_shader', {'action': 'status'})
     c.record('status answers', True, status={k: st.get(k) for k in ('module', 'package', 'renderer', 'inMenu')})
     c.shader(action='effect_remove', name='all', photo=False)
@@ -258,10 +266,10 @@ def run_live(c):
     c.record('fnv_native unload: the picture matches the baseline (< 2% below the sky, no magenta sky)',
              u.get('ok') and diff < 0.02 and mt < 0.05, changed=round(diff * 100, 2), magentaTop=round(mt, 3),
              withEffects=mid, picture=now, unload=u.get('error'))
-    return base_abs
+    return base_abs, view
 
 
-def run_export(c, base_abs, start):
+def run_export(c, base_abs, start, view=None):
     """Export with the game closed, relaunch, and look: the baked plugin draws the effect without the live module."""
     s = c.s
     from fnv_mcp.fnv_link import disable_mod
@@ -284,7 +292,7 @@ def run_export(c, base_abs, start):
             c.record('relaunch after export', False, error=ln.get('error'))
             return
         time.sleep(5)
-        unpaused(c)
+        seen = unpaused(c, view)
         mods = c.ok('fnv_native', {'action': 'list'})
         # loaded modules only: the built-DLL list always names fnvmcp_shaderfx
         loaded = [m.get('name', '') for m in mods.get('modules') or []]
@@ -298,7 +306,7 @@ def run_export(c, base_abs, start):
                  not any(n.startswith('fnvmcp_shaderfx') for n in loaded) and ratio > 1.8
                  and (corr is None or corr > 0.5), redOverGreen=round(ratio, 2),
                  redCorrelation=None if corr is None else round(corr, 2), baseline=base_abs, loaded=loaded,
-                 picture=now)
+                 picture=now, view=view, viewNow=seen)
         c.record('the exported Shaders folder draws the magenta sky (tinted)', mt > 0.3, magentaTop=round(mt, 3))
     finally:
         fnv = s.project.fnv
@@ -340,13 +348,16 @@ def main():
     c = Check(session, out)
     try:
         keep = out / 'baseline.txt'      # the plain view of the last full run, for --export-only
+        keep_view = out / 'baseline-view.json'     # and the camera it was taken from
         if a.export_only:
             base = keep.read_text(encoding='utf-8').strip() if keep.is_file() else None
+            view = json.loads(keep_view.read_text(encoding='utf-8')) if keep_view.is_file() else None
         else:
-            base = run_live(c)
+            base, view = run_live(c)
             keep.write_text(base, encoding='utf-8')
+            keep_view.write_text(json.dumps(view), encoding='utf-8')
         if not a.skip_export:
-            run_export(c, base, a.start)
+            run_export(c, base, a.start, view)
     except Exception as e:  # noqa: BLE001 - a crash in the run is a failed check
         c.record('run', False, error=str(e)[:800])
     finally:
