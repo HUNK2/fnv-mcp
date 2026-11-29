@@ -390,11 +390,13 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                            'and refcount: seconds to record, above 0 up to 60, default 3.',
                 'top': 'Maximum rows in each ranked list, 1 to 200. Default 20.',
                 'pointer': 'For refcount: the address of the NiRefObject to watch, as 0x....'},
- 'fnv_menu': {'action': "state (default) reads the menus; tiles reads one menu's live tile tree.",
-              'path': 'For action=tiles: keep only tiles whose path contains this text.',
+ 'fnv_menu': {'action': "state (default) reads the menus; tiles reads one menu's live tile tree; bindings explains "
+                        "one tile's traits.",
+              'path': 'For tiles: keep only tiles whose path contains this text. For bindings: the tile (its path '
+                      'or the end of it).',
               'depth': 'For action=tiles: how deep to read the tile tree. Default 8.',
               'max_tiles': 'For action=tiles: maximum number of tiles returned. Default 400.',
-              'traits': 'For action=tiles: keep only these trait names, such as _x or _visible.'},
+              'traits': 'For tiles and bindings: keep only these trait names, such as _x or _visible.'},
  'fnv_move': {'cell': 'Name (editor ID) of the cell to move to. The player moves by coc; other refs also need a '
                       'position in that cell.',
               'timeout_seconds': 'How long to wait for the destination cell to load when the player changes cells, in '
@@ -604,7 +606,8 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                    'base': 'Only references of this base form, as a form id such as 0x00015038.',
                    'limit': 'Maximum number of references returned, nearest first, 1 to 300. Default 50.'},
  'fnv_render': {'action': 'toggle (a console render toggle), imagespace (apply or remove a modifier), shaders (reload '
-                          'shaders) or lights (list scene lights).',
+                          'shaders), lights, sky, imagespace_state or lighting.',
+                'allow_unproven': 'For lighting: also run CalculateLightingAtPoint (decomp name) at ref.',
                 'name': 'For toggle: wireframe, sky, grass, trees, leaves, lod, menus, borders, primitives, collision, '
                         'test_light, motion_blur, eof_imagespace or debug_text. For imagespace: the IMAD form.',
                 'arg': 'For toggle: an extra argument passed to the console command, when it takes one.',
@@ -837,6 +840,9 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                            'brain, 14 weapon. Omitted gives all.',
                    'include_terms': 'If true (default), explain the gun formula term by term (spread, target area, '
                                     'visibility, settings).'},
+ 'fnv_visibility': {'action': 'check (default), fade or draw.',
+                    'frames': 'For draw: how many frames to watch, 1 to 600. Default 60.',
+                    'allow_unproven': 'For draw: also hook ShaderPassList::Add (decomp name).'},
  'fnv_wait_for': {'frames': 'Wait until this many frames have passed. Give exactly one condition.',
                   'seconds': 'Wait this many seconds, measured by the clock choice. Give exactly one condition.',
                   'clock': 'For seconds: game (default) counts game seconds scaled by the time multiplier, real counts '

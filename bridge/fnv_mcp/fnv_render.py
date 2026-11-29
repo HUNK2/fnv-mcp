@@ -140,7 +140,16 @@ class RenderTools:
             return self.shaders()
         if action == 'lights':
             return self.lights(a.get('ref'))
-        raise ConvError('UNKNOWN_ACTION', 'Unknown action %r. Valid: toggle, imagespace, shaders, lights.' % action)
+        # ---- task 5 (nt-render): render state reads, in fnv_render_state.RenderStateTools (self.state) ----
+        if action in ('sky', 'imagespace_state', 'lighting') and getattr(self, 'state', None) is not None:
+            if action == 'sky':
+                return self.state.sky()
+            if action == 'imagespace_state':
+                return self.state.imagespace_state()
+            return self.state.lighting(a.get('ref'), bool(a.get('allow_unproven')))
+        # ---- end task 5 block ----
+        raise ConvError('UNKNOWN_ACTION', 'Unknown action %r. Valid: toggle, imagespace, shaders, lights, sky, '
+                        'imagespace_state, lighting.' % action)
 
 
 class OverlayTools:

@@ -129,6 +129,22 @@ ACTION_PARAMS = {
     'fnv_menu': {'actions': {
         'state': set(),
         'tiles': {'menu', 'path', 'depth', 'max_tiles', 'traits'},
+        'bindings': {'menu', 'path', 'traits'},          # task 5 (nt-render)
+    }},
+    # task 5 (nt-render): fnv_render state reads and fnv_visibility fade / draw
+    'fnv_render': {'actions': {
+        'toggle': {'name', 'arg'},
+        'imagespace': {'name', 'remove'},
+        'shaders': set(),
+        'lights': {'ref'},
+        'sky': set(),
+        'imagespace_state': set(),
+        'lighting': {'ref', 'allow_unproven'},
+    }},
+    'fnv_visibility': {'common': {'ref'}, 'actions': {
+        'check': set(),
+        'fade': set(),
+        'draw': {'frames', 'allow_unproven'},
     }},
     'fnv_test': {'actions': {
         'run': {'path', 'yaml', 'name', 'relaunch_on_crash'},

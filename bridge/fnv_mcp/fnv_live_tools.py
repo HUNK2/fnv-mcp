@@ -75,6 +75,7 @@ MUTATING_ACTIONS = {
     'fnv_undo': '*',
     'fnv_ui_do': '*',
     'fnv_place': {'at', 'array', 'nudge', 'rotate', 'scale', 'snap', 'remove'},
+    'fnv_visibility': {'draw'},                   # task 5: short-lived filtered draw hooks (removed by the call)
 }
 
 
@@ -248,7 +249,7 @@ FNV_LIVE_TOOLS = {
     'fnv_look': ('read', 'the screen as data: references in view, largest first, with screen rectangles, distance, line of sight and flags, plus the crosshair, prompt, corner message, subtitle and open menus'),
     'fnv_photo': ('act', 'pictures: a reference from set angles in one sheet (world paused, view restored), the cell from above and the corners, the view with labels, a frame-exact film strip, a compare against an earlier image'),
     'fnv_hud': ('act', 'the HUD: mode, visible parts, crosshair ref and prompt, the corner message and the queue, subtitle; post shows a corner message'),
-    'fnv_visibility': ('read', 'why a reference does not draw: no 3D, disabled, deleted, culled, zero scale, first person, other cell, outside the view or behind something'),
+    'fnv_visibility': ('act', 'why a reference does not draw: no 3D, disabled, deleted, culled, zero scale, first person, other cell, outside the view or behind something; its fade state; a per-frame draw trace'),
     # Plan 2 wave 3: hands
     'fnv_play': ('act', 'play as a player: goto a ref or position on foot (route around walls, through doors), look_at, activate with the reason when refused, talk, item actions, stop'),
     'fnv_ui_do': ('act', 'menus by meaning: click a tile or a button by its label (HandleClick, as a mouse click), wait N hours through the wait menu, fast travel to a marker (refusal reason), message box buttons, close, close all'),
@@ -600,6 +601,9 @@ def register(server, project, annotations, result_type, maintain=False, offline=
     place_tools = PlaceTools(live, hands=hands)
     from .fnv_render import OverlayTools, RenderTools
     render_tools = RenderTools(live)
+    from .fnv_render_state import RenderStateTools      # task 5 (nt-render): sky, image space, lighting, fade, draw
+    render_state = RenderStateTools(live, agent=agent, engine_ai=engine_ai, world=world, eyes=eyes)
+    render_tools.state = render_state
     from .fnv_replay import ReplayTools
     replay_tools = ReplayTools(live, agent=agent)
     overlay_tools = OverlayTools(live, place=place_tools)
@@ -1486,7 +1490,7 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         return await invoke('fnv_script_instances', lambda: agent.script_instances(of, script, include_variables, limit))
 
     @server.tool(annotations=read)
-    async def fnv_menu(action: Literal['state', 'tiles'] = 'state',
+    async def fnv_menu(action: Literal['state', 'tiles', 'bindings'] = 'state',
                        menu: Annotated[str, Field(min_length=1, max_length=40, description=(
                            'tiles: hud, dialog, inventory, pipboy menus by name, a menu id 1001..1084, or root'))] = 'hud',
                        path: Annotated[str, Field(max_length=200)] | None = None,
@@ -1498,7 +1502,9 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         values), read from the interface manager and the message menu's tiles. tiles: a menu's live UI tile tree:
         each tile's path, class (TileRect, TileImage, TileText, ...) and trait values (_x, _y, _visible, _string,
         user traits...) named with the game's own trait table; path filters by a substring of the tile path; traits
-        keeps only those trait names. For debugging UI mods. fnv_ui_do acts on menus."""
+        keeps only those trait names. bindings path: what drives and reads its traits. For debugging UI mods. fnv_ui_do acts on menus."""
+        if action == 'bindings':
+            return await invoke('fnv_menu', lambda: render_state.bindings(menu, path, traits))
         if action == 'tiles':
             return await invoke('fnv_menu', lambda: world.ui_tiles(menu, path, depth, max_tiles, traits))
         return await invoke('fnv_menu', lambda: agent.menus())
@@ -2185,18 +2191,24 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                             'read' if action == 'list' else 'control', action=action)
 
     @server.tool(annotations=act)
-    async def fnv_render(action: Literal['toggle', 'imagespace', 'shaders', 'lights'],
+    async def fnv_render(action: Literal['toggle', 'imagespace', 'shaders', 'lights',
+                                         'sky', 'imagespace_state', 'lighting'],     # task 5 (nt-render)
                          name: Annotated[str, Field(max_length=80)] | None = None,
                          arg: Annotated[str, Field(max_length=40)] | None = None,
                          remove: bool = False,
-                         ref: Ref | None = None) -> result_type:
+                         ref: Ref | None = None,
+                         allow_unproven: bool = False) -> result_type:
         """Render controls that still work in retail. toggle name=<wireframe, sky, grass, trees, leaves, lod, menus,
         borders, primitives (trigger and activator volumes drawn), collision, test_light, motion_blur,
         eof_imagespace, debug_text> [arg]: the game's own console toggle, with its flag before and after; run it
         again to undo. imagespace name=<IMAD form> [remove]: apply or remove an image-space modifier. shaders:
-        RefreshShaders. lights [ref]: the scene lights with their positions, nearest to ref first."""
-        return await invoke('fnv_render', lambda: render_tools.run(action, name=name, arg=arg, remove=remove, ref=ref),
-                            'read' if action == 'lights' else 'act')
+        RefreshShaders. lights [ref]: the scene lights with their positions, nearest to ref first. sky,
+        imagespace_state, lighting [ref]: weather, image-space and light state."""
+        # task 5 (nt-render): sky, imagespace_state and lighting read; lighting with allow_unproven calls the engine
+        kind = 'read' if action in ('lights', 'sky', 'imagespace_state') or (
+            action == 'lighting' and not allow_unproven) else 'act'
+        return await invoke('fnv_render', lambda: render_tools.run(action, name=name, arg=arg, remove=remove, ref=ref,
+                                                                   allow_unproven=allow_unproven), kind)
 
     @server.tool(annotations=act)
     async def fnv_shader(action: Literal['compile', 'engine_list', 'engine_show', 'template', 'effect_add',
@@ -2341,12 +2353,19 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         corner message (text, seconds) so a person watching sees what the agent does (needs full control)."""
         return await invoke('fnv_hud', lambda: eyes.hud(action, text, seconds), 'read' if action == 'read' else 'act')
 
-    @server.tool(annotations=read)
-    async def fnv_visibility(ref: Ref) -> result_type:
-        """Why a reference does not draw: checks in order (no 3D, deleted, disabled, culled node, zero scale, empty
-        bound, first person, other cell, outside the view, behind something) and stops at the first cause, listing
-        the rest as also. Says what it could not check (fades, LOD, portals, shader alpha)."""
-        return await invoke('fnv_visibility', lambda: eyes.visibility(ref))
+    @server.tool(annotations=act)
+    async def fnv_visibility(ref: Ref, action: Literal['check', 'fade', 'draw'] = 'check',
+                             frames: Annotated[int, Field(ge=1, le=600)] = 60,
+                             allow_unproven: bool = False) -> result_type:
+        """Why a reference does not draw. check: in order (no 3D, deleted, disabled, culled node, zero scale, empty
+        bound, first person, other cell, outside the view, behind something), the first cause and the rest as also.
+        fade: its fade state. draw: per frame, culled or drawn (short-lived hooks)."""
+        if action == 'fade':
+            return await invoke('fnv_visibility', lambda: render_state.fade(ref), action=action)
+        if action == 'draw':
+            return await invoke('fnv_visibility', lambda: render_state.draw(ref, frames, allow_unproven),
+                                action=action)
+        return await invoke('fnv_visibility', lambda: eyes.visibility(ref), action=action)
 
     @server.tool(annotations=act)
     async def fnv_play(action: Literal['goto', 'look_at', 'activate', 'talk', 'loot', 'equip', 'use', 'drop', 'stop'],
