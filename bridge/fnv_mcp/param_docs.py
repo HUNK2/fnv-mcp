@@ -242,14 +242,18 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                                        'and a fault returns CALL_FAULTED instead of crashing. Default false.'},
  'fnv_engine_get': {'args': 'Arguments in order. A plain value is typed from the decomp signature; or give {type, '
                             'value} with type int, bool, float, double, ptr, ref or form.'},
- 'fnv_events': {'since': 'Return companion events (loads, saves, script errors) after this sequence number. Pass the '
-                         'next value of the previous answer; 0 (default) returns all kept events.',
+ 'fnv_events': {'action': 'read (default), timeline, timeline_start or timeline_stop.',
+                'since': 'Return companion events (loads, saves, script errors) after this sequence number. Pass the '
+                         'next value of the previous answer; 0 (default) returns all kept events. timeline: the first frame.',
+                'quest': 'timeline: only this quest (form id or EditorID).',
+                'kinds': 'timeline*: kinds such as stage, activate, death; package, combat_* opt-in.',
+                'limit': 'timeline: most rows. Default 100.',
                 'subscribe': 'xNVSE event names to start recording in the game, such as onactivate, onhit, ondeath, '
                              'onadd, onload.',
                 'unsubscribe': 'Event names to stop recording, or ["all"].',
                 'sink_since': 'Return recorded game events (from subscribe) after this sequence number. Omitted with '
                               'no subscribe returns none.',
-                'ref': 'With sink_since: keep only events about this reference, as a form id such as 0x0001F00D.'},
+                'ref': 'With sink_since or timeline: only events naming this form id (timeline: or EditorID).'},
  'fnv_field_watch': {'action': 'find snapshots an object before and after trigger lines and lists what changed; watch '
                                'sets a hardware watchpoint and reports each function that touched the address. Default '
                                'watch.',
@@ -623,14 +627,18 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                 'allow_unproven': 'toggle obstacles: allow its unproven calls; lighting: also run '
                                   'CalculateLightingAtPoint (decomp name) at ref.',
                 'offset': 'lighting: lights to skip (pages of 64).'},
- 'fnv_replay': {'action': 'record (start recording input), stop (write the replay), play (replay one) or list (saved '
-                          'replays).',
+ 'fnv_replay': {'action': 'record (start recording input), stop (write the replay), play (replay one), list (saved '
+                          'replays) or verify (play with a fingerprint and compare).',
+                'against': 'verify: a kept run (record, play1...) to compare one play with.',
                 'name': 'For record and play: the replay name.',
                 'seed': 'For record: the random seed set at the start (0 to 4294967295). Default 20261111; play uses '
                         'the recorded seed.',
                 'load': 'For play: if true (default), load the recorded start save first.'},
- 'fnv_rng': {'seed': "Seed the game's random generator with this number (0 to 4294967295). Needs full control. Omitted "
-                     'only reads its state.'},
+ 'fnv_rng': {'action': 'state (default), seed or draws.',
+             'seed': "Seed the game's random generator with this number (0 to 4294967295). Needs full control. Omitted "
+                     'only reads its state.',
+             'frames': 'draws: frames to count (default 60).',
+             'seconds': 'draws: real seconds to count instead.'},
  'fnv_run_script': {'source': 'An xNVSE expression such as "player.GetAV Health * 2", or a script snippet of several '
                               'lines. Up to 20000 characters.'},
  'fnv_save_diff': {'types': 'Keep only changed forms of these record types, four-letter codes such as QUST or ACHR. '
@@ -853,12 +861,13 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
  'fnv_visibility': {'action': 'check (default), fade or draw.',
                     'frames': 'For draw: how many frames to watch, 1 to 600. Default 60.',
                     'allow_unproven': 'For draw: also hook ShaderPassList::Add (decomp name).'},
- 'fnv_wait_for': {'frames': 'Wait until this many frames have passed. Give exactly one condition.',
-                  'seconds': 'Wait this many seconds, measured by the clock choice. Give exactly one condition.',
+ 'fnv_wait_for': {'frames': 'Frames to wait; with settled, the quiet window (default 30).',
+                  'seconds': 'Seconds to wait, by the clock choice.',
                   'clock': 'For seconds: game (default) counts game seconds scaled by the time multiplier, real counts '
                            'wall-clock seconds.',
                   'predicate': 'Wait until this condition text is true, such as frame >= 500 or [0x011DEA0C]:u8 == 1.',
                   'loaded': 'If true, wait until the game has finished loading and is simulating. Default false.',
+                  'settled': 'If true, wait until loading has really finished.',
                   'timeout': 'Real seconds to wait before giving up. Default 60.',
                   'max_frames': 'Upper limit on frames run during a predicate wait. Default 3600.'},
  'fnv_warnings': {'action': "status checks the setting and files, enable turns the warning log on in xNVSE's config, "

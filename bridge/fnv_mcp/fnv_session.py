@@ -41,6 +41,35 @@ def _runner(live):
     return ScenarioRunner(live)
 
 
+def _timeline_wanted(live):
+    """fnv.timeline (default true): whether fnv_session start turns the event timeline on (its off switch)."""
+    fnv = getattr(getattr(live, 'project', None), 'fnv', None)
+    return bool(getattr(fnv, 'timeline', True)) if fnv is not None else True
+
+
+def _timeline_start(live):
+    """Turn the timeline on for a session: {'on': kinds, 'started': whether this start did it} or {'on': False,
+    'why': ...}. Never fails the session."""
+    if not _timeline_wanted(live):
+        return {'on': False, 'why': 'fnv.timeline is false in the project'}
+    try:
+        from .fnv_determinism import Timeline
+        timeline = Timeline(live)
+        already = bool(timeline._hooks())
+        out = timeline.start(by='session')
+        return {'on': out['kinds'], 'started': not already, 'skipped': out.get('skipped')}
+    except Exception as e:  # noqa: BLE001 - the session works without it
+        return {'on': False, 'why': str(e)[:200]}
+
+
+def _timeline_stop(live):
+    try:
+        from .fnv_determinism import Timeline
+        Timeline(live).stop()
+    except Exception:  # noqa: BLE001 - best effort at the end of a session
+        pass
+
+
 def _deep(live):
     from .fnv_deep import DeepTools
     deep = getattr(live, 'deep', None) or DeepTools(live)
@@ -103,6 +132,7 @@ class SessionTools:
         except Exception as e:  # noqa: BLE001 - the session works without it; the health check says so
             warnings_state['capture'] = False
             warnings_state['captureError'] = str(e)[:200]
+        timeline = _timeline_start(self.live)
         control, _ = shared_time(self.live)
         deterministic_state = None
         try:
@@ -127,6 +157,8 @@ class SessionTools:
                     warnings.capture.stop()
                 except Exception:  # noqa: BLE001 - best effort; the original error is what the caller needs
                     pass
+            if timeline.get('started'):
+                _timeline_stop(self.live)
             if deterministic:
                 try:
                     control.fixed(0, journal=False)
@@ -137,12 +169,13 @@ class SessionTools:
         self.live.session_state = {'start': start, 'since': time.time(), 'deterministic': deterministic_state,
                                    'baseline': baseline, 'journal': mark['journal'], 'mark': mark,
                                    'captureStarted': bool(warnings_state.get('captureStarted')),
+                                   'timelineStarted': bool(timeline.get('started')),
                                    'marks': [{'label': 'session start', **mark}]}
         return verdict('Session open: the game is ready (%s)' % ('launched' if prepared.get('launched') else 'already running'),
                        'Run the steps with fnv_test steps; fnv_health reports what is abnormal from the last mark; fnv_session end '
                        'closes the session.',
                        changed=True, start=start, game=prepared, warnings=warnings_state,
-                       deterministic=deterministic_state, baseline=baseline,
+                       deterministic=deterministic_state, baseline=baseline, timeline=timeline,
                        next='Call fnv_test steps with the steps to test.')
 
     def mark(self, label=None):
@@ -183,6 +216,8 @@ class SessionTools:
                 warnings_for_live(self.live).capture.stop()
             except Exception:  # noqa: BLE001 - best effort at the end of a session
                 pass
+        if state.get('timelineStarted'):
+            _timeline_stop(self.live)
         control, _ = shared_time(self.live)
         try:
             if state['deterministic']:

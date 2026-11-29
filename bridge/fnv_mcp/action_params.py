@@ -22,6 +22,20 @@ ACTION_PARAMS = {
         'water': {'ref', 'position'},
         'ragdoll': {'ref'},
     }},
+    'fnv_events': {'actions': {
+        'read': {'since', 'subscribe', 'unsubscribe', 'sink_since', 'ref'},
+        'timeline': {'since', 'ref', 'quest', 'kinds', 'limit'},
+        'timeline_start': {'kinds'},
+        'timeline_stop': {'kinds'},
+    }},
+    'fnv_rng': {'actions': {'state': {'seed'}, 'seed': {'seed'}, 'draws': {'frames', 'seconds'}}},
+    'fnv_replay': {'actions': {
+        'record': {'name', 'seed'},
+        'stop': set(),
+        'play': {'name', 'load'},
+        'list': set(),
+        'verify': {'name', 'load', 'against'},
+    }},
     'fnv_shader': {'actions': {
         'compile': {'source', 'profile'},
         'engine_list': {'filter'},

@@ -7,6 +7,12 @@ stop             write state/fnv/replays/<name>.json: save, seed, jobs with fram
 play name        load the save, seed the generator again, hold the frame gate and step to each job's frame, queue the
                  job, and step on to the end; the game is left held at the last frame (release with fnv_time)
 list             the saved replays
+verify name      play the replay twice (or once, against=<run> such as record) with a run fingerprint and name the
+                 first frame, field and entity that differ, with the random draws of that frame by caller on both sides
+                 (fnv_determinism: per-frame values from the companion sampler, actor snapshots every FP_EVERY frames)
+
+record and verify keep a fingerprint run in state/fnv/replays/<name>.runs/<run>.json: record's run is named record
+(per-frame values; the draw callers are those still in the hook's ring at stop), verify's runs play1, play2...
 
 Only input sent through the bridge is recorded; a person's own key presses are not (the injector's own format, as the
 plan says). Timing is exact to the frame under the gate; what the game does with the same input in the same frames
@@ -17,10 +23,13 @@ import time
 from pathlib import Path
 
 from .fnv_conv import ConvError, verdict
+from .fnv_determinism import Fingerprint, compare
 from .fnv_inject import Injector, shared_time
 from .fnv_time import STEP_MAX, _frame, frame_ops
 
 DEFAULT_SEED = 20261111
+FP_EVERY = 10              # frames between actor snapshots while a fingerprinted replay plays
+RECORD_FRAMES = 0xFFC0     # the longest record the fingerprint sampler keeps (its ring)
 
 
 def _valid_name(name):
@@ -55,9 +64,18 @@ class ReplayTools:
         seed = DEFAULT_SEED if seed is None else int(seed)
         if self.agent is not None:
             self.agent.rng(seed)
+        fingerprint, fp_error = Fingerprint(self.live), None
+        try:
+            fingerprint.begin(RECORD_FRAMES)
+        except Exception as e:  # noqa: BLE001 - the recording works without it; verify against=record says so
+            fingerprint, fp_error = None, str(e)[:200]
         start = self._frame()
+        if fingerprint is not None:
+            fingerprint.set_start(start)
+            fingerprint.snapshot(0)
         self.recording = {'name': name, 'save': save, 'seed': seed, 'startFrame': start, 'jobs': [],
                           'started': time.time()}
+        self._fingerprint = fingerprint
 
         def keep(op, frame):
             if self.recording is not None:
@@ -66,7 +84,8 @@ class ReplayTools:
         return verdict('Recording replay %s from frame %d' % (name, start),
                        'The game was saved as %s and the random number generator seeded with %d. Input sent through '
                        'the bridge (fnv_input, fnv_play, fnv_test steps) is kept with its frame. stop writes the replay.'
-                       % (save, seed), save=save, seed=seed, saveOutput=out.get('output'))
+                       % (save, seed), save=save, seed=seed, saveOutput=out.get('output'),
+                       fingerprint='on' if fingerprint is not None else 'off: %s' % fp_error)
 
     def stop(self):
         if not self.recording:
@@ -80,10 +99,76 @@ class ReplayTools:
             rec['endOffset'] = max([j['offset'] for j in rec['jobs']] or [0])
         path = self.folder / ('%s.json' % rec['name'])
         path.write_text(json.dumps(rec, indent=1), encoding='utf-8')
+        fingerprint, self._fingerprint = getattr(self, '_fingerprint', None), None
+        run = None
+        if fingerprint is not None:
+            try:
+                fingerprint.snapshot(rec['endOffset'])
+                run = self._save_run(rec['name'], 'record', fingerprint.finish())
+            except Exception as e:  # noqa: BLE001 - the replay itself is written
+                run = 'not kept: %s' % str(e)[:200]
         return verdict('Replay %s: %d input jobs over %d frames' % (rec['name'], len(rec['jobs']), rec['endOffset']),
-                       'Written to %s.' % path, path=str(path), jobs=len(rec['jobs']), frames=rec['endOffset'])
+                       'Written to %s.' % path, path=str(path), jobs=len(rec['jobs']), frames=rec['endOffset'],
+                       fingerprintRun=run)
 
-    def play(self, name, load=True, timeout=180):
+    # ------------------------------------------------------------------ fingerprint runs
+    def _runs_folder(self, name):
+        path = self.folder / ('%s.runs' % name)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def _save_run(self, name, run_id, data):
+        data = dict(data, replay=name, run=run_id, written=time.time())
+        (self._runs_folder(name) / ('%s.json' % run_id)).write_text(json.dumps(data), encoding='utf-8')
+        return run_id
+
+    def _load_run(self, name, run_id):
+        if not _valid_name(run_id):
+            raise ConvError('BAD_ARGUMENTS', 'against names a run: letters, digits, _ and - only (record, play1...).')
+        path = self._runs_folder(name) / ('%s.json' % run_id)
+        if not path.is_file():
+            known = sorted(p.stem for p in self._runs_folder(name).glob('*.json'))
+            raise ConvError('NO_RUN', 'Replay %s has no run %s. Next: use one of %s, or leave against out.'
+                            % (name, run_id, ', '.join(known) or '(none yet)'))
+        return json.loads(path.read_text(encoding='utf-8'))
+
+    def verify(self, name, against=None, load=True):
+        """Play with a fingerprint (twice, or once against a stored run) and compare the two runs."""
+        if not _valid_name(name):
+            raise ConvError('BAD_ARGUMENTS', 'name uses letters, digits, _ and - only.')
+        base = self._load_run(name, against) if against else None
+        runs = []
+        for k in range(1 if base else 2):
+            if k:      # play leaves the gate held; the next load needs frames to run
+                shared_time(self.live)[0].release()
+            runs.append(self.play(name, load, fingerprint=True)['fingerprintRun'])
+        a = base if base else self._load_run(name, runs[0])
+        b = self._load_run(name, runs[-1])
+        result = compare(a, b)
+        labels = (against or runs[0], runs[-1])
+        if result['same']:
+            text = 'The runs match over %d frames (%d actor snapshots)' % (result['framesCompared'],
+                                                                         result['snapshotsCompared'])
+            why = ('Every per-frame value (random draws and index, game time, player position, high-process actor '
+                   'count) and every actor snapshot (form id, position, health, package) was equal in %s and %s.'
+                   % labels)
+        else:
+            first, entity = result['firstFrame'], result['firstEntity']
+            if first:
+                text = 'The runs first differ at frame %d: %s' % (first['offset'], ', '.join(
+                    '%s %s vs %s' % (f['field'], f['a'], f['b']) for f in first['fields'][:3]))
+            else:
+                diff = entity['differences'][0]
+                text = 'The runs first differ in the actor snapshot at frame %d (equal at %s): %s %s' % (
+                    entity['offset'], entity['after'], diff['entity'], diff['field'])
+            why = ('Frames count from the start of each run (%s against %s). drawsAtFrame lists the random draws of '
+                   'that frame by caller on both sides.' % labels)
+        if not result['framesCompared']:
+            text, why = 'No frames to compare', 'The runs have no per-frame values in common (see notes).'
+        return verdict(text, why, runs=list(labels), compared=result,
+                       notes=sorted(set((a.get('notes') or []) + (b.get('notes') or []))) or None)
+
+    def play(self, name, load=True, timeout=180, fingerprint=False):
         if not _valid_name(name):      # bug hunt 2026-11-18: "..\x" read a file outside the replays folder
             raise ConvError('BAD_ARGUMENTS', 'name uses letters, digits, _ and - only.')
         path = self.folder / ('%s.json' % name)
@@ -100,6 +185,32 @@ class ReplayTools:
         control, _ = shared_time(self.live)
         control.hold()
         done, at = [], 0
+        fp = None
+        if fingerprint:
+            fp = Fingerprint(self.live)
+            try:
+                fp.begin(int(rec.get('endOffset') or 0))
+                fp.set_start(self._frame())
+                fp.snapshot(0)
+            except Exception:
+                try:
+                    fp.finish()
+                    control.release()
+                except Exception:  # noqa: BLE001 - the fingerprint's own error is what the caller needs
+                    pass
+                raise
+
+        def step(frames):
+            if fp is None:
+                return self._step(control, frames)
+            done_frames = 0
+            while done_frames < frames:   # pieces ending on FP_EVERY: an actor snapshot and a draw read after each
+                piece = min(frames - done_frames, FP_EVERY - (at + done_frames) % FP_EVERY)
+                self._step(control, piece)
+                done_frames += piece
+                fp.drain()
+                fp.snapshot(at + done_frames)
+            return frames
         try:
             # inside the try: a failed injector install used to leave the gate closed (bug hunt 2026-11-18)
             injector = Injector.of(self.live)
@@ -107,13 +218,18 @@ class ReplayTools:
             for job in sorted(rec['jobs'], key=lambda j: j['offset']):
                 gap = int(job['offset']) - at
                 if gap > 0:
-                    at += self._step(control, gap)
+                    at += step(gap)
                 result = injector.batch([tuple(job['op'])])[0]
                 done.append({'offset': job['offset'], 'op': ' '.join(job['op'][:2]), 'ok': bool(result.get('ok'))})
             rest = int(rec.get('endOffset') or at) - at
             if rest > 0:
-                at += self._step(control, rest)
+                at += step(rest)
         except Exception:
+            if fp is not None:
+                try:
+                    fp.finish()
+                except Exception:  # noqa: BLE001 - the replay's own error is what the caller needs
+                    pass
             try:
                 control.release()
             except Exception:  # noqa: BLE001 - a dead pipe here must not replace the error of the replay
@@ -122,7 +238,13 @@ class ReplayTools:
         return verdict('Replayed %s: %d jobs over %d frames; the game is held at the end' % (name, len(done), at),
                        'Loaded %s, seeded the generator with %s, then stepped the frame gate to each job. Inspect the '
                        'state now; fnv_time release lets the game run.' % (rec['save'], rec['seed']),
-                       jobs=done, frames=at)
+                       jobs=done, frames=at, fingerprintRun=self._finish_run(name, fp))
+
+    def _finish_run(self, name, fp):
+        if fp is None:
+            return None
+        numbers = [int(p.stem[4:]) for p in self._runs_folder(name).glob('play*.json') if p.stem[4:].isdigit()]
+        return self._save_run(name, 'play%d' % (max(numbers or [0]) + 1), fp.finish())
 
     @staticmethod
     def _step(control, frames):
@@ -157,4 +279,8 @@ class ReplayTools:
             return self.play(a['name'], a.get('load', True))
         if action == 'list':
             return self.list()
-        raise ConvError('UNKNOWN_ACTION', 'Unknown action %r. Valid: record, stop, play, list.' % action)
+        if action == 'verify':
+            if not a.get('name'):
+                raise ConvError('BAD_ARGUMENTS', 'verify needs name.')
+            return self.verify(a['name'], a.get('against'), a.get('load', True))
+        raise ConvError('UNKNOWN_ACTION', 'Unknown action %r. Valid: record, stop, play, list, verify.' % action)

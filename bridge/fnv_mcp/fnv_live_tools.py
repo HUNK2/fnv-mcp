@@ -48,7 +48,8 @@ MUTATING_ACTIONS = {
     'fnv_crash': {'capture_on', 'capture_off'},
     'fnv_memory': {'alloc_trace', 'refcount'},       # refcount sets hardware write watches on every thread
     'fnv_profile': {'frame'},                       # timing hooks on the main loop for a few seconds
-    'fnv_events': {'subscribe', 'unsubscribe'},
+    'fnv_events': {'subscribe', 'unsubscribe', 'timeline_start', 'timeline_stop'},   # timeline_*: observe-only hooks
+    'fnv_rng': {'seed', 'draws'},                   # draws hooks the generator for the frames it counts
     # caller expressions and console lines can change the game, and the sampler closes message boxes (W1)
     'fnv_watch': '*',
     'fnv_snapshot': '*',                          # diff captures again when after is left out
@@ -66,7 +67,7 @@ MUTATING_ACTIONS = {
     'fnv_session': {'start', 'end'},
     'fnv_crawl': '*',
     'fnv_bisect': '*',
-    'fnv_replay': {'record', 'stop', 'play'},
+    'fnv_replay': {'record', 'stop', 'play', 'verify'},
     # start hooks ApplyPerkModifiers and ApplyFunction until stop; evaluate hooks, calls the dispatcher, unhooks (round 4 M1)
     'fnv_perk_entries': {'start', 'stop', 'evaluate'},
     # recompute hooks the detection formula and calls CalculateDetectionLevel for the call (Y3); without it a read
@@ -129,7 +130,7 @@ READ_LEVEL_CONTROL = {
     'fnv_warnings': 'reading the captured warnings; capture is in MUTATING_ACTIONS, enable (xNVSE config) in '
                     'FULL_ONLY_ACTIONS',
     'fnv_session': 'status only; start and end are in MUTATING_ACTIONS',
-    'fnv_replay': 'list only; record, stop and play are in MUTATING_ACTIONS',
+    'fnv_replay': 'list only; record, stop, play and verify are in MUTATING_ACTIONS',
 }
 
 
@@ -960,16 +961,31 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         return await invoke('fnv_script_errors', lambda: live.script_errors(0 if since == 'start' else 'last'))
 
     @server.tool(annotations=act)
-    async def fnv_events(since: Annotated[int, Field(ge=0)] = 0,
+    async def fnv_events(action: Literal['read', 'timeline', 'timeline_start', 'timeline_stop'] = 'read',
+                         since: Annotated[int, Field(ge=0)] = 0,
                          subscribe: list[Annotated[str, Field(max_length=40)]] | None = None,
                          unsubscribe: list[Annotated[str, Field(max_length=40)]] | None = None,
                          sink_since: Annotated[int, Field(ge=0)] | None = None,
-                         ref: Annotated[str, Field(max_length=10)] | None = None) -> result_type:
-        """Events the engine companion recorded after sequence number `since`: game loads, saves, new game, exit
-        to menu, script errors (with message). subscribe=[onactivate, onhit, ondeath, onadd, onload, ...] also
-        records those xNVSE events in the game (frame, the reference, the event's first argument words);
-        sink_since=N returns them after N (ref filters by form id); unsubscribe=[names] or ["all"]."""
-        def action():
+                         ref: Annotated[str, Field(max_length=80)] | None = None,
+                         quest: Annotated[str, Field(max_length=80)] | None = None,
+                         kinds: list[Annotated[str, Field(max_length=20)]] | None = None,
+                         limit: Annotated[int, Field(ge=1, le=500)] = 100) -> result_type:
+        """read: companion events after sequence number `since` (loads, saves, new game, exit to menu, script
+        errors); subscribe=[onactivate, onhit, ondeath, ...] records those xNVSE events (sink_since=N reads them,
+        unsubscribe=[names] or ["all"]). timeline: the always-on recorder from fnv_session start (stage sets with the
+        script, quests, activation, packages, combat, death, cells, dialogue) from frame `since`, with its overhead;
+        timeline_start and timeline_stop turn it on and off."""
+        def timeline_():
+            from .fnv_determinism import Timeline
+            timeline = Timeline(live)
+            if action == 'timeline':
+                return timeline.read(since, ref, quest, kinds, limit)
+            return timeline.start(kinds) if action == 'timeline_start' else timeline.stop(kinds)
+
+        if action != 'read':
+            return await invoke('fnv_events', timeline_, 'read' if action == 'timeline' else 'act', action=action)
+
+        def action_():
             out = {}
             if unsubscribe:
                 out['unsubscribed'] = sinks.unsubscribe(None if 'all' in [u.lower() for u in unsubscribe] else unsubscribe)
@@ -981,7 +997,7 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                 return live.events(since)
             out['events'] = live.events(since)
             return out
-        return await invoke('fnv_events', action,
+        return await invoke('fnv_events', action_,
                             action='subscribe' if subscribe else 'unsubscribe' if unsubscribe else 'read')
 
     @server.tool(annotations=read)
@@ -1536,12 +1552,23 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         return await invoke('fnv_menu', lambda: agent.menus())
 
     @server.tool(annotations=act)
-    async def fnv_rng(seed: Annotated[int, Field(ge=0, le=0xFFFFFFFF)] | None = None) -> result_type:
+    async def fnv_rng(action: Literal['state', 'seed', 'draws'] = 'state',
+                      seed: Annotated[int, Field(ge=0, le=0xFFFFFFFF)] | None = None,
+                      frames: Annotated[int, Field(ge=1, le=10000)] | None = None,
+                      seconds: Annotated[float, Field(gt=0, le=120)] | None = None) -> result_type:
         """The game's random number generator (one Mersenne Twister for leveled lists, VATS, combat, AI, lockpicks,
-        GetRandomPercent): without seed its state; with seed it is seeded like MersenneTwister::Seed, so rolls in the
-        same request repeat exactly (later frames keep drawing numbers)."""
+        GetRandomPercent). state reads it; seed seeds it like MersenneTwister::Seed (rolls in the same request repeat;
+        later frames keep drawing); draws counts the draws of some frames by the function that asked."""
+        def draws_():
+            from .fnv_determinism import RngDraws
+            return RngDraws(live, agent).draws(frames, seconds)
+
+        if action == 'draws':
+            return await invoke('fnv_rng', draws_, 'act', action='draws')
+        if action == 'seed' and seed is None:
+            return await invoke('fnv_rng', lambda: agent.rng(None, 'seed'), 'act', action='seed')
         kind = 'read' if seed is None else 'act'
-        return await invoke('fnv_rng', lambda: agent.rng(seed), kind)
+        return await invoke('fnv_rng', lambda: agent.rng(seed), kind, action='seed' if seed is not None else 'state')
 
     @server.tool(annotations=act)
     async def fnv_time(action: Literal['calendar', 'pause', 'resume', 'force_resume', 'hold', 'release', 'step',
@@ -1671,24 +1698,26 @@ def register(server, project, annotations, result_type, maintain=False, offline=
             if not actor:
                 raise ConvError('INVALID_ARGUMENT', 'action=actor needs actor.')
             return engine_ai.pathing(actor)
-        table = {'actor': need_actor,
-                 # ---- task 1 (nt-path-read): navmesh, scan, door, virtual, obstacles ----
-                 **navmesh_tools.actions(position=position, ref=ref, actor=actor, radius=radius, wait=wait,
-                                         allow_unproven=allow_unproven, limit=limit, offset=offset),
-                 # ---- end task 1 ----
-                 # ---- pathing act block (task 2, fnv_pathact.py); act by MUTATING_ACTIONS ----
-                 'goto': lambda: path_act.goto(actor, to, position, radius),
-                 'record': lambda: path_act.record(seconds, actor, limit, offset, allow_unproven),
-                 'record_start': lambda: path_act.record_start(actor, allow_unproven),
-                 'record_read': lambda: path_act.record_read(limit, offset),
-                 'record_stop': lambda: path_act.record_stop(limit, offset),
-                 'route': lambda: path_act.route(to),
-                 'compare': lambda: path_act.compare(actor, to, position, radius, seconds, expected, tolerance,
-                                                     limit, allow_unproven),
-                 'queue': lambda: path_act.queue(seconds, limit, allow_unproven),
-                 # ---- end task 2 ----
-                 }
-        return await invoke('fnv_pathing', lambda: dispatch(action, table), 'read', action=action)
+        def run():
+            table = {'actor': need_actor,
+                     # ---- task 1 (nt-path-read): navmesh, scan, door, virtual, obstacles ----
+                     **navmesh_tools.actions(position=position, ref=ref, actor=actor, radius=radius, wait=wait,
+                                             allow_unproven=allow_unproven, limit=limit, offset=offset),
+                     # ---- end task 1 ----
+                     # ---- pathing act block (task 2, fnv_pathact.py); act by MUTATING_ACTIONS ----
+                     'goto': lambda: path_act.goto(actor, to, position, radius),
+                     'record': lambda: path_act.record(seconds, actor, limit, offset, allow_unproven),
+                     'record_start': lambda: path_act.record_start(actor, allow_unproven),
+                     'record_read': lambda: path_act.record_read(limit, offset),
+                     'record_stop': lambda: path_act.record_stop(limit, offset),
+                     'route': lambda: path_act.route(to),
+                     'compare': lambda: path_act.compare(actor, to, position, radius, seconds, expected, tolerance,
+                                                         limit, allow_unproven),
+                     'queue': lambda: path_act.queue(seconds, limit, allow_unproven),
+                     # ---- end task 2 ----
+                     }
+            return dispatch(action, table)
+        return await invoke('fnv_pathing', run, 'read', action=action)
 
     @server.tool(annotations=read)
     async def fnv_raycast(start: XyzFull | dict[str, float] | None = None,
@@ -2086,15 +2115,24 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                            clock: Literal['game', 'real'] = 'game',
                            predicate: Annotated[str, Field(min_length=1, max_length=2000)] | None = None,
                            loaded: bool = False,
+                           settled: bool = False,
                            timeout: Annotated[int, Field(ge=1, le=600)] = 60,
                            max_frames: Annotated[int, Field(ge=1, le=10000)] = 3600) -> result_type:
         """Block inside the game until one condition holds, in one request: frames=N (N frames pass), seconds=S with
-        clock game (game seconds, scaled by the time multiplier) or real (wall seconds at the current frame rate),
-        predicate=TEXT (a compiled condition, for example "frame >= 500" or "[0x011DEA0C]:u8 == 1"), or loaded (the
-        game has finished loading and is simulating: loading flag and menu mode clear, the frame delta above 0, two
-        frames run, and the player has a parent cell). Exactly one condition. The wait runs frames even while the gate
-        is held or open; if the gate was open before, it is opened again at the stop. timeout is in real seconds;
+        clock game (scaled by the time multiplier) or real, predicate=TEXT (a compiled condition, such as "frame >=
+        500" or "[0x011DEA0C]:u8 == 1"), loaded (loading flag and menu mode clear, two frames run, the player in a
+        cell) or settled (IO idle, no loading in each of frames=k frames (30),
+        loaded cells attached, no reference gaining 3D; a timeout says what was busy). One condition.
+        Frames run even while the gate is held; an open gate is opened again. timeout is in real seconds;
         max_frames caps a predicate wait."""
+        def settled_():
+            if seconds is not None or predicate is not None or loaded:
+                raise ValueError('settled takes frames (the quiet window) only, not seconds, predicate or loaded')
+            from .fnv_determinism import Settled
+            return Settled(live, wait_for).run(frames, timeout)
+
+        if settled:
+            return await invoke('fnv_wait_for', settled_, 'read')
         return await invoke('fnv_wait_for', lambda: wait_for.run(
             frames=frames, seconds=seconds, clock=clock, predicate=predicate, loaded=loaded,
             timeout_seconds=timeout, max_frames=max_frames), 'read')
@@ -2260,16 +2298,18 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                             'read' if is_read else 'act')
 
     @server.tool(annotations=control)
-    async def fnv_replay(action: Literal['record', 'stop', 'play', 'list'],
+    async def fnv_replay(action: Literal['record', 'stop', 'play', 'list', 'verify'],
                          name: Annotated[str, Field(max_length=60)] | None = None,
                          seed: Annotated[int, Field(ge=0, le=0xFFFFFFFF)] | None = None,
-                         load: bool = True) -> result_type:
-        """Record input frame by frame and play it again. record name [seed]: save the game as the start, seed the
-        random number generator, and keep every input job sent through the bridge (fnv_input, fnv_play, fnv_test steps)
-        with its frame. stop: write the replay. play name [load]: load the start save, seed again, and step the frame
-        gate to each job's frame; the game is left held at the end (fnv_time release). list: saved
-        replays."""
-        return await invoke('fnv_replay', lambda: replay_tools.run(action, name=name, seed=seed, load=load),
+                         load: bool = True,
+                         against: Annotated[str, Field(max_length=60)] | None = None) -> result_type:
+        """Record input frame by frame and play it again. record name [seed]: save the start, seed the random
+        numbers, keep every input job sent through the bridge (fnv_input, fnv_play, fnv_test steps) with its frame.
+        stop: write it. play name [load]: load the start, seed again, step the frame gate to each job's frame; the game
+        is left held (fnv_time release). list: saved replays. verify: play twice (or once, against a kept run) and
+        name the first frame, field and entity that differ, with that frame's draws by caller."""
+        return await invoke('fnv_replay', lambda: replay_tools.run(action, name=name, seed=seed, load=load,
+                                                                   against=against),
                             'read' if action == 'list' else 'control', action=action)
 
     @server.tool(annotations=act)

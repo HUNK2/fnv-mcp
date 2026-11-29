@@ -50,6 +50,10 @@ MUTATING_CASES = {
     ('fnv_memory', 'refcount'): {'action': 'refcount', 'pointer': '0x01000000'},
     ('fnv_events', 'subscribe'): {'subscribe': ['onhit']},
     ('fnv_events', 'unsubscribe'): {'unsubscribe': ['all']},
+    ('fnv_events', 'timeline_start'): {'action': 'timeline_start'},
+    ('fnv_events', 'timeline_stop'): {'action': 'timeline_stop'},
+    ('fnv_rng', 'seed'): {'action': 'seed', 'seed': 5},
+    ('fnv_rng', 'draws'): {'action': 'draws', 'frames': 10},
     ('fnv_watch', '*'): {'items': ['player.x'], 'seconds': 0.1},   # expressions can change the game (W1)
     ('fnv_warnings', 'capture'): {'action': 'capture', 'mode': 'start'},    # hooks the engine's Warning (W3)
     ('fnv_window', 'release_mouse'): {'action': 'release_mouse'},           # writes game memory (W3)
@@ -94,6 +98,7 @@ MUTATING_CASES = {
     ('fnv_replay', 'record'): {'action': 'record', 'name': 'x'},
     ('fnv_replay', 'stop'): {'action': 'stop'},
     ('fnv_replay', 'play'): {'action': 'play', 'name': 'x'},
+    ('fnv_replay', 'verify'): {'action': 'verify', 'name': 'x'},
     # hooks ApplyPerkModifiers and ApplyFunction until stop; evaluate hooks, calls, unhooks (round 4 M1)
     ('fnv_perk_entries', 'start'): {'action': 'start'},
     ('fnv_perk_entries', 'stop'): {'action': 'stop'},
