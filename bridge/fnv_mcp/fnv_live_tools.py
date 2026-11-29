@@ -2206,7 +2206,7 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         imagespace_state, lighting [ref]: weather, image-space and light state."""
         # task 5 (nt-render): sky, imagespace_state and lighting read; lighting with allow_unproven calls the engine
         kind = 'read' if action in ('lights', 'sky', 'imagespace_state') or (
-            action == 'lighting' and not allow_unproven) else 'act'
+            action == 'lighting' and not (allow_unproven and ref)) else 'act'
         return await invoke('fnv_render', lambda: render_tools.run(action, name=name, arg=arg, remove=remove, ref=ref,
                                                                    allow_unproven=allow_unproven), kind)
 

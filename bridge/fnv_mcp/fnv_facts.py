@@ -151,7 +151,7 @@ RENDER_STATE_FACTS = {
                                                       '+0x14 start, +0x18 flags; Form +0x1C modifier, +0x20 from, '
                                                       '+0x24 blend (IsExpired 0x005297B0 reads +0x1C, +0x14)'},
     'ImageSpaceModifierInstance.time': {'address': 0x011C96FC, 'proof': 'layout', 'live': 'pending',
-                                        'evidence': 'ImageSpaceModifierInstance::GetTime 0x00529990 returns it'},
+                                        'evidence': 'TESImageSpaceModifier::GetTickCount 0x00529990 (fnvsym probable) returns it'},
     'ImageSpaceManager.instance': {'address': 0x011F91AC, 'proof': 'layout', 'live': 'pending',
                                    'evidence': 'BSShaderManager::GetSceneDepthRenderedTexture 0x00B4F530 uses it; '
                                                'effect array m_pBase +0x08, max +0x0C, effect active +0x04 '
@@ -170,7 +170,7 @@ RENDER_STATE_FACTS = {
                           'evidence': 'interface_rebase_BSFadeNode.h: +0xAC near, +0xB0 far, +0xB4 last, +0xB8 '
                                       'current, +0xC4 LOD mult type, +0xC8 frame, +0xCC ref, +0xD4 rooms, +0xDC portals'},
     'BSFadeNode.IsVisible': {'address': 0x005AA8C0, 'proof': 'proven', 'live': 'pending',
-                             'evidence': 'flags +0x30 & 0x8000 or [0x011AD7B4]==0 or current fade +0xB8 > 0.0 '
+                             'evidence': 'flags +0x30 & 0x8000 or [0x011AD7B4]==0 or current fade +0xB8 > the float at 0x01012060 '
                                          '(disassembly); the rule fade reports, not called'},
     'BSFadeNode.globals': {'address': 0x011AD7B4, 'proof': 'proven', 'live': 'pending',
                            'evidence': 'GetFadeEnabled 0x0054F4B0 (proven) byte; 0x011AD7B8 float[11] multipliers '
@@ -178,6 +178,16 @@ RENDER_STATE_FACTS = {
                                        'minimum alpha (0.3), from Fade::UpdateFade 0x00B4EB10 (decomp)'},
     'NiCamera.lodAdjust': {'offset': 0x110, 'proof': 'layout', 'live': 'pending',
                            'evidence': 'IsWithinFadeDistance 0x00B4E030 (decomp) reads camera +0x110'},
+    'BSFadeNode.fadeRule': {'address': 0x00B4EB10, 'proof': 'decomp name', 'live': 'pending',
+                            'evidence': 'fnv_decomp src/bsshader/bsfadenode.cpp Fade::UpdateFade: multiplier 1.0 '
+                                        'unless 0 < type < 11 (632); type 6 zeroes (634); type 10 returns (641); far '
+                                        '> 2600 clamps far 2600 / near 1300 (643); types 1/4/5/6 return before the '
+                                        'distance test (656); far test (670), minimum alpha (676), multiplier 0 '
+                                        '(680), alpha 1.0 (689). IsWithinFadeDistance 0x00B4E030: type 9 false (729). '
+                                        'Modelled by fnv_visibility fade predictedFade, not called'},
+    'BSFadeNode.visibleThreshold': {'address': 0x01012060, 'proof': 'layout', 'live': 'pending',
+                                    'evidence': 'BSFadeNode::IsVisible 0x005AA8C0 (proven) compares the current fade '
+                                                'with this float (fallout_shared/tesscript.cpp:2127)'},
     'draw.BSCullingProcess::AppendVirtual': {'address': 0x00C4F1D0, 'proof': 'proven', 'live': 'pending',
                                              'evidence': 'watch hook filtered on stack argument 0 (the geometry)'},
     'draw.NiDX9Renderer::Do_RenderShapeAlt': {'address': 0x00E745A0, 'proof': 'proven', 'live': 'pending',

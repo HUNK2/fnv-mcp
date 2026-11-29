@@ -115,6 +115,7 @@ class FakeDeep:
         self.installed = []
         self.removed = []
         self.recs = {}
+        self.bump = {}
 
     def hooks(self):
         return list(self.installed)
@@ -124,7 +125,10 @@ class FakeDeep:
         self.installed = [h for h in self.installed if h['id'] != hid]
 
     def records(self, h, since=0, limit=4096):
-        return 0, self.recs.get(h['label'], []), 0
+        """Sequence numbers 1..n (plus `bump`: records already overwritten in the ring before the first read)."""
+        recs, bump = self.recs.get(h['label'], []), self.bump.get(h['label'], 0)
+        seq = len(recs) + bump
+        return seq, (recs[max(0, since - bump):] if since < seq else []), 0
 
     def _clean_bytes(self, address, length):
         return None
@@ -276,6 +280,16 @@ class ImageSpaceTests(unittest.TestCase):
         self.assertIn('strongest Form4000', out['verdict'])
 
 
+class ImageSpaceEmptyTests(unittest.TestCase):
+    def test_nothing_running(self):
+        live, _, t = tools()
+        live.m.u32(rs.TES, 0x1000)
+        out = t.imagespace_state()
+        self.assertEqual(list(out)[:2], ['verdict', 'reason'])
+        self.assertEqual(out['instances'], [])
+        self.assertEqual(out['activeEffects'], [])
+
+
 def scene(live, ref=0x7000, root=0x7100, geo=0x7200, geo2=0x7300):
     """A reference whose root node has two geometries; geo is the larger."""
     m = live.m
@@ -323,9 +337,13 @@ class LightingTests(unittest.TestCase):
         live, t, ref = self.build()
         out = t.lighting('%X' % ref)
         self.assertEqual(out['shadowCasters'], 1)
-        self.assertEqual(out['lights'][0]['sceneLight'], '0x00003000')
-        self.assertTrue(out['lights'][0]['lightsRef'])
-        self.assertFalse(out['lights'][1]['lightsRef'])
+        rows = out['lights']['rows']
+        self.assertEqual(out['lights']['total'], 2)
+        self.assertFalse(out['lights']['more'])
+        self.assertEqual(rows[0]['sceneLight'], '0x00003000')
+        self.assertTrue(rows[0]['lightsRef'])
+        self.assertFalse(rows[1]['lightsRef'])
+        self.assertEqual(rows[0]['litGeometry'], 1)
         self.assertEqual(out['fog']['end'], 8000.0)
         self.assertIsNone(out['lightAtRef'])
         self.assertIn('allow_unproven', out['lightAtRefReason'])
@@ -338,12 +356,62 @@ class LightingTests(unittest.TestCase):
         self.assertEqual(fn, '0x00B5B4D0')
         self.assertTrue(allowed)
         self.assertEqual([a['value'] for a in args[:3]], [490.0, 0.0, 0.0])
-        self.assertEqual(out['lightAtRef']['lightsReaching'], 2)
+        self.assertEqual(out['lightAtRef']['countAfterLit'], 2)
         self.assertEqual(out['lightAtRef']['directional'], 0.5)
+
+    def test_without_ref_no_lit_walk_and_no_call(self):
+        live, t, ref = self.build()
+        before = []
+        real = live.reads
+
+        def counting(spans):
+            before.append(spans)
+            return real(spans)
+        live.reads = counting
+        out = t.lighting(allow_unproven=True)
+        self.assertEqual(live.calls, [])
+        self.assertNotIn('litGeometry', out['lights']['rows'][0])
+        self.assertIn('Give ref', out['lightAtRefReason'])
+        self.assertFalse(any(a == 0x3800 for spans in before for a, _ in spans))   # lit list node never read
+
+    def test_lit_lists_walked_in_step(self):
+        live, t, ref = self.build()
+        calls = []
+        real = live.reads
+
+        def counting(spans):
+            calls.append(len(spans))
+            return real(spans)
+        live.reads = counting
+        t._walk_many([0x2000 + rs.LIGHT_GEOMETRY, 0x3000 + rs.LIGHT_GEOMETRY], 10)
+        self.assertEqual(calls, [1])        # one read for both lists' first (and only) nodes
+
+    def test_capped_list_gives_null_not_false(self):
+        live, t, ref = self.build()
+        m = live.m
+        m.u32(0x2000 + rs.LIGHT_GEOMETRY, 0x3900)                   # a self-long list on the first light
+        for k in range(5):
+            m.put(0x3900 + 16 * k, struct.pack('<III', 0x3900 + 16 * (k + 1), 0, 0x8800 + k))
+        old = rs.LIT_GEOMETRY_MAX
+        rs.LIT_GEOMETRY_MAX = 3
+        try:
+            out = t.lighting('%X' % ref)
+        finally:
+            rs.LIT_GEOMETRY_MAX = old
+        row = next(r for r in out['lights']['rows'] if r['sceneLight'] == '0x00002000')
+        self.assertTrue(row['litGeometryCapped'])
+        self.assertIsNone(row['lightsRef'])
+
+    def test_no_bound_centre_reason(self):
+        live, t, ref = self.build()
+        t.eyes = None
+        out = t.lighting('%X' % ref, allow_unproven=True)
+        self.assertEqual(live.calls, [])
+        self.assertIn('no bound centre', out['lightAtRefReason'])
 
 
 class FadeTests(unittest.TestCase):
-    def build(self, distance, current=1.0, flags=0, mult_type=1):
+    def build(self, distance, current=1.0, flags=0, mult_type=3):
         live, _, t = tools()
         m = live.m
         ref, root, _ = scene(live)
@@ -365,14 +433,35 @@ class FadeTests(unittest.TestCase):
         self.assertTrue(out['verdict'].startswith('Faded out'))
         self.assertFalse(out['visibleNow'])
         self.assertEqual(out['predictedFade'], 0.0)
-        self.assertEqual(out['fade']['lodMultType'], 'objects')
-        self.assertIn('beyond the far fade 3000', out['reason'])
+        self.assertEqual(out['fade']['lodMultType'], 'actors')
+        self.assertIn('beyond the far fade 2600', out['reason'])        # far 3000 clamps to 2600
 
-    def test_between_near_and_far(self):
-        t, ref = self.build(2000.0, current=0.5)
+    def test_between_near_and_far_keeps_alpha_one(self):
+        t, ref = self.build(2000.0, current=1.0)
         out = t.fade('%X' % ref)
         self.assertTrue(out['visibleNow'])
-        self.assertEqual(out['predictedFade'], 0.5)
+        self.assertEqual(out['predictedFade'], 1.0)          # UpdateFade writes 1.0 when it keeps the node
+
+    def test_objects_type_is_not_predicted(self):
+        t, ref = self.build(2000.0, mult_type=1)
+        out = t.fade('%X' % ref)
+        self.assertIsNone(out['predictedFade'])
+        self.assertIn('line 656', out['reason'])
+
+    def test_visible_threshold_is_read(self):
+        t, ref = self.build(2000.0, current=0.2)
+        t.live.m.f32(rs.VISIBLE_THRESHOLD, 0.5)
+        out = t.fade('%X' % ref)
+        self.assertFalse(out['visibleNow'])
+        self.assertEqual(out['engine']['visibleThreshold'], 0.5)
+
+    def test_not_a_fade_node(self):
+        t, ref = self.build(2000.0)
+        root = t.live.u32s([0x7A00 + rs.RENDER_ROOT])[0]
+        t.live.m.classes[root] = 'NiNode'
+        out = t.fade('%X' % ref)
+        self.assertIsNone(out['fade'])
+        self.assertIn('not a fade node', out['verdict'])
 
     def test_ignore_fade_flag(self):
         t, ref = self.build(9000.0, current=0.0, flags=rs.FLAG_IGNORE_FADE)
@@ -382,10 +471,21 @@ class FadeTests(unittest.TestCase):
 
     def test_rule_edges(self):
         rule = rs.RenderStateTools._fade_rule
-        self.assertEqual(rule(5000, 1.0, 0.0, 1, 1000, 3000, 1.0, 0.3, True)[0], 1.0)     # multiplier 0
-        self.assertEqual(rule(5000, 1.0, 1.0, 10, 1000, 3000, 1.0, 0.3, True)[0], 1.0)    # imposter
-        self.assertEqual(rule(2800, 1.0, 1.0, 1, 1000, 3000, 1.0, 0.3, True)[0], 0.0)     # under minimum alpha
-        self.assertIsNone(rule(None, 1.0, 1.0, 1, 1000, 3000, 1.0, 0.3, True)[0])
+        ones = [0.0] + [1.0] * 10                       # mults[0] is never used: type 0 takes 1.0 (line 632)
+        zero3 = [1.0, 1.0, 1.0, 0.0] + [1.0] * 7
+        self.assertEqual(rule(5000, 1.0, zero3, 3, 1000, 3000, 1.0, 0.3, True)[0], 1.0)  # multiplier 0 (line 680)
+        self.assertIsNone(rule(5000, 1.0, ones, 10, 1000, 3000, 1.0, 0.3, True)[0])       # imposter returns (641)
+        for t in (1, 4, 5):
+            self.assertIsNone(rule(500, 1.0, ones, t, 1000, 3000, 1.0, 0.3, True)[0])    # early return (656)
+        self.assertEqual(rule(500, 1.0, ones, 6, 1000, 3000, 1.0, 0.3, True)[0], 0.0)     # type 6 zeroes (634)
+        self.assertEqual(rule(500, 1.0, ones, 9, 1000, 3000, 1.0, 0.3, True)[0], 0.0)     # invisible (729)
+        self.assertEqual(rule(5000, 1.0, ones, 0, 1000, 9000, 1.0, 0.3, True)[0], 0.0)        # type 0 at 1.0, clamped
+        self.assertEqual(rule(2000, 1.0, ones, 0, 1000, 9000, 1.0, 0.3, True)[0], 1.0)    # mults[0]=0 ignored
+        self.assertEqual(rule(2800, 1.0, ones, 3, 1000, 3000, 1.0, 0.3, True)[0], 0.0)    # under minimum alpha
+        out, why = rule(2700, 1.0, ones, 3, 1000, 9000, 1.0, 0.3, True)                  # clamp to 2600
+        self.assertEqual(out, 0.0)
+        self.assertIn('clamped to 2600', why)
+        self.assertIsNone(rule(None, 1.0, ones, 3, 1000, 3000, 1.0, 0.3, True)[0])
 
     def test_no_3d(self):
         _, _, t = tools()
@@ -452,6 +552,37 @@ class DrawTests(unittest.TestCase):
         self.assertIn('no frames', out['verdict'])
         self.assertEqual(agent.deep.installed, [])
 
+    def test_strips_only_model_is_not_called_not_drawn(self):
+        live, agent, t, ref, geo = self.build()
+        live.m.classes[geo] = 'NiTriStrips'                          # no NiTriShape left in the model
+        start = live.link.frame + 1
+        agent.deep.recs['draw:culler'] = [record(start + f) for f in range(1, 4)]
+        out = t.draw('%X' % ref, frames=3)
+        self.assertEqual([a for a, _, _, _ in t.engine_ai.placed], [rs.BS_CULL_APPEND])
+        self.assertEqual({g['state'] for g in out['groups']}, {'reached'})
+        self.assertEqual(out['stagesNotHooked'][0]['stage'], 'submitted')
+        self.assertIn('not traced', out['stagesNotHooked'][0]['error'])
+        self.assertEqual(out['likelyCauses'], [])
+
+    def test_largest_tri_shape_is_followed(self):
+        live, agent, t, ref, geo = self.build()
+        live.m.classes[geo] = 'NiTriStrips'
+        small = 0x7300
+        live.m.classes[small] = 'NiTriShape'
+        t.draw('%X' % ref, frames=1)
+        self.assertEqual({f for _, _, _, f in t.engine_ai.placed}, {(rs.SEL_ARG0, small)})
+
+    def test_ring_overflow_makes_frames_unknown(self):
+        live, agent, t, ref, geo = self.build()
+        start = live.link.frame + 1
+        agent.deep.bump['draw:culler'] = 5000                       # records overwritten before the first drain
+        agent.deep.recs['draw:culler'] = [record(start + 1)]
+        out = t.draw('%X' % ref, frames=4)
+        culler = next(s for s in out['stages'] if s['stage'] == 'culler')
+        self.assertGreater(culler['recordsLost'], 0)
+        unknown = next(g for g in out['groups'] if g['state'] == 'unknown')
+        self.assertEqual(unknown['runs'], [[start + 1, start + 1]])   # the frames of the lossy drain, not not_reached
+
     def test_frames_bounds(self):
         _, _, t, ref, _ = self.build()
         with self.assertRaises(ConvError):
@@ -510,6 +641,13 @@ class BindingsTests(unittest.TestCase):
     def test_traits_filter(self):
         out = self.build().bindings('hud', 'Bar', ['_alpha'])
         self.assertEqual([r['trait'] for r in out['bindings']], ['_alpha'])
+
+    def test_menu_not_open(self):
+        t = self.build()
+        t.live.m.u32(0x1C0000 + 4 * (1004 - 0x3E9), 0)
+        out = t.bindings('hud', 'Bar')
+        self.assertIsNone(out['tile'])
+        self.assertEqual(out['bindings'], [])
 
     def test_path_is_required_and_must_match(self):
         t = self.build()

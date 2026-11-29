@@ -23,7 +23,8 @@ import threading
 import time
 from collections import Counter
 
-from .fnv_conv import ConvError, verdict
+from .fnv_conv import ConvError, page, verdict
+from .fnv_deep import RING
 from .fnv_link import word
 
 # ---------------------------------------------------------------------------------------------------------- sky
@@ -62,6 +63,7 @@ SSN_LIGHTS, SSN_FOG = 0xB4, 0x134
 LIGHT_GEOMETRY, LIGHT_SHADOW, LIGHT_SOURCE = 0xE0, 0xEC, 0xF8
 NODE_WORLD_POS = 0x8C
 CALCULATE_LIGHTING_AT_POINT = 0x00B5B4D0
+LIGHTS_MAX, LIT_GEOMETRY_MAX = 512, 1024   # list walk bounds (one pipe read per step)
 LIGHT_SCRATCH = 0xE80              # 12 bytes of the agent's shared scratch (other users: 0x200..0x800, 0xF00)
 
 # ------------------------------------------------------------------------------------------------------------ fade
@@ -71,6 +73,7 @@ FLAG_APP_CULLED, FLAG_FADE_VISIBLE, FLAG_IGNORE_FADE = 0x1, 0x4000, 0x8000
 FADE_ENABLED = 0x011AD7B4          # BSFadeNode::GetFadeEnabled 0x0054F4B0 (proven)
 FADE_MULTS = 0x011AD7B8            # float[11] by LOD mult type (GetFadeOutMultiplier 0x007D1D00)
 FADE_MIN_ALPHA, FADE_SCALE = 0x011AD7F0, 0x011AD7F4
+VISIBLE_THRESHOLD = 0x01012060     # BSFadeNode::IsVisible compares the current fade with this float (tesscript.cpp:2127)
 LOD_TYPES = ('none objects items actors trees landscape distant_lod actor_body_part rendered_menu invisible '
              'imposter').split()
 SCENE_GRAPH, SG_CAMERA, CAM_POS, CAM_LOD_ADJUST = 0x011DEB7C, 0xAC, 0x8C, 0x110
@@ -374,17 +377,47 @@ class RenderStateTools:
                              '0x00B8B390 reads effect +0x04)'])
 
     # ================================================================================================= lighting
+    def _walk_many(self, heads, limit):
+        """Several NiTPointerLists at once: one read per step for all of them (not one per node).
+        Returns ([data pointers] per head, [capped] per head)."""
+        nodes = self.live.u32s(heads) if heads else []
+        out = [[] for _ in heads]
+        capped = [False] * len(heads)
+        seen = [set() for _ in heads]
+        active = [(i, n) for i, n in enumerate(nodes) if n]
+        steps = 0
+        while active:
+            if steps >= limit:
+                for i, _ in active:
+                    capped[i] = True
+                break
+            raws = self.live.reads([(n, 12) for _, n in active])
+            nxt = []
+            for (i, n), raw in zip(active, raws):
+                seen[i].add(n)
+                if not raw or len(raw) < 12:
+                    continue
+                link, _prev, data = struct.unpack('<III', raw)
+                if data:
+                    out[i].append(data)
+                if link and link not in seen[i]:
+                    nxt.append((i, link))
+            active = nxt
+            steps += 1
+        return out, capped
+
     def lighting(self, ref=None, allow_unproven=False, limit=64):
         self.live.in_game()
         ssn = self.live.u32s([SHADOW_SCENE_NODES])[0]
         if not ssn:
             raise ConvError('NOT_READY', 'No shadow scene node (no world loaded). Next: load a game.')
-        scene_lights = self._list(ssn + SSN_LIGHTS, 512)[:limit]
+        (scene_lights,), (lights_capped,) = self._walk_many([ssn + SSN_LIGHTS], LIGHTS_MAX)
         raws = self.live.reads([(p, 0xFC) for p in scene_lights]) if scene_lights else []
         sources = [_u(raw, LIGHT_SOURCE) if raw else 0 for raw in raws]
         classes = self._class(sources)
         pos_raw = self.live.reads([(s + NODE_WORLD_POS, 12) if s else (0, 0) for s in sources]) if sources else []
         target, geos, centre = None, set(), None
+        lits, lit_capped = [None] * len(scene_lights), [False] * len(scene_lights)
         if ref:
             r = self.live.resolve_ref(ref)
             target = r
@@ -392,22 +425,26 @@ class RenderStateTools:
             geos = {g['ptr'] for g in self._geometries(root)} if root else set()
             if self.eyes is not None:
                 c, _radius, _ = self.eyes.ref_bound(ref)
-                centre = tuple(c)
+                centre = tuple(c) if c else None
+            # the lit-geometry lists are walked only for a ref, all lights in step (one read per step), bounded
+            lits, lit_capped = self._walk_many([p + LIGHT_GEOMETRY for p in scene_lights], LIT_GEOMETRY_MAX)
         rows = []
-        for p, raw, src, praw in zip(scene_lights, raws, sources, pos_raw):
+        for p, raw, src, praw, lit, cap in zip(scene_lights, raws, sources, pos_raw, lits, lit_capped):
             if not raw:
                 continue
-            lit = self._list(p + LIGHT_GEOMETRY, 2048)
             position = [_r(v, 1) for v in struct.unpack('<3f', praw)] if praw and len(praw) == 12 else None
             row = {'sceneLight': _hex(p), 'light': _hex(src), 'class': classes.get(src), 'position': position,
-                   'castsShadows': bool(raw[LIGHT_SHADOW]), 'litGeometry': len(lit)}
+                   'castsShadows': bool(raw[LIGHT_SHADOW])}
             if ref:
-                row['lightsRef'] = bool(geos & set(lit))
+                hit = bool(geos & set(lit))
+                row['litGeometry'] = len(lit)
+                row['litGeometryCapped'] = cap
+                row['lightsRef'] = True if hit else (None if cap else False)
                 if centre and position:
                     row['distance'] = _r(math.dist(centre, position), 1)
             rows.append(row)
         if ref:
-            rows.sort(key=lambda x: (not x['lightsRef'], x.get('distance') or 0.0))
+            rows.sort(key=lambda x: (x['lightsRef'] is not True, x.get('distance') or 0.0))
         fog = None
         fog_ptr = self.live.u32s([ssn + SSN_FOG])[0]
         if fog_ptr:
@@ -419,12 +456,14 @@ class RenderStateTools:
         point_reason = None
         if ref and centre and allow_unproven:
             point = self._light_at(ssn, centre)
+        elif ref and allow_unproven:
+            point_reason = 'The reference has no bound centre (no 3D, or no bound reader here): no point to light.'
         elif ref:
             point_reason = ('CalculateLightingAtPoint 0x00B5B4D0 is a decomp name, not proven: pass '
                             'allow_unproven=true to run it (guarded) at the reference.')
         else:
             point_reason = 'Give ref to get the light value at it.'
-        touching = [x for x in rows if x.get('lightsRef')]
+        touching = [x for x in rows if x.get('lightsRef') is True]
         casters = [x for x in rows if x['castsShadows']]
         text = '%d scene lights, %d cast shadows' % (len(rows), len(casters))
         if ref:
@@ -433,8 +472,9 @@ class RenderStateTools:
                        "The world's shadow scene node lights (+0xB4); each scene light's lit-geometry list (+0xE0, "
                        'filled by ShadowSceneLight::AddGeometry 0x00B9F480) tells whether it lights the '
                        "reference's geometry; shadow flag +0xEC as AppendLightStats 0x00B5C7D0 counts it. Decomp "
-                       'layouts, live: pending.',
-                       lights=rows, shadowCasters=len(casters), fog=fog, lightAtRef=point, lightAtRefReason=point_reason,
+                       'layouts, live: pending. The lit-geometry lists are walked only with ref (at most %d '
+                       'nodes each; lightsRef is null when a capped list did not hold it).' % LIT_GEOMETRY_MAX,
+                       lights=page(rows, limit), lightsWalkCapped=lights_capped, shadowCasters=len(casters), fog=fog, lightAtRef=point, lightAtRefReason=point_reason,
                        uses=['ShadowSceneNode *0x011F91C8 +0xB4 lights, +0x134 BSFogProperty (+0x2C start, +0x30 '
                              'end, +0x54 color, +0x60 alpha)', 'ShadowSceneLight +0xE0 lit geometry, +0xEC shadow, '
                              '+0xF8 NiLight (checked live)'])
@@ -450,8 +490,10 @@ class RenderStateTools:
                                     'float', 'thiscall', True)
         raw = self.live.reads([(buf, 12)])[0] or bytes(12)
         count, ambient, diffuse = struct.unpack('<iff', raw)
-        return {'point': [_r(v, 1) for v in centre], 'total': _r(out.get('result')), 'lightsReaching': count,
+        return {'point': [_r(v, 1) for v in centre], 'total': _r(out.get('result')), 'countAfterLit': count,
                 'ambient': _r(ambient), 'directional': _r(diffuse),
+                'countAfterLit_is': 'the int& out argument: lights processed after the running total became > 0 '
+                                    '(not the number of lights reaching the point)',
                 'function': 'ShadowSceneNode::CalculateLightingAtPoint 0x00B5B4D0 (decomp name, guarded call)'}
 
     # ===================================================================================================== fade
@@ -498,18 +540,19 @@ class RenderStateTools:
                     'fade': None, 'uses': uses}
         near, far, last, current = struct.unpack_from('<4f', raw, 0xAC)
         mult_type = _u(raw, 0xC4)
-        mult = mults[mult_type] if mult_type is not None and 0 <= mult_type < 11 else None
+        mult = mults[mult_type] if mult_type is not None and 0 < mult_type < 11 else 1.0
         rooms = len(self.live.walk_list(root + 0xD4, 64))
         portals = len(self.live.walk_list(root + 0xDC, 64))
-        visible_now = bool(flags & FLAG_IGNORE_FADE) or not enabled or current > 0.0
-        predicted, why = self._fade_rule(distance, lod_adjust, mult, mult_type, near, far, scale, min_alpha, enabled)
+        threshold = _f(self.live.reads([(VISIBLE_THRESHOLD, 4)])[0], 0)
+        visible_now = bool(flags & FLAG_IGNORE_FADE) or not enabled or current > (threshold or 0.0)
+        predicted, why = self._fade_rule(distance, lod_adjust, mults, mult_type, near, far, scale, min_alpha, enabled)
         fade = {'near': _r(near, 1), 'far': _r(far, 1), 'currentFade': _r(current), 'lastFade': _r(last),
                 'lodMultType': LOD_TYPES[mult_type] if mult_type is not None and 0 <= mult_type < 11 else mult_type,
                 'typeMultiplier': _r(mult), 'ignoresFade': bool(flags & FLAG_IGNORE_FADE),
                 'fadeVisibleFlag': bool(flags & FLAG_FADE_VISIBLE), 'frameCounter': _u(raw, 0xC8),
                 'rooms': rooms, 'portals': portals}
         engine = {'fadingEnabled': enabled, 'distanceScale': _r(scale), 'minimumAlpha': _r(min_alpha),
-                  'cameraLodAdjust': _r(lod_adjust)}
+                  'cameraLodAdjust': _r(lod_adjust), 'visibleThreshold': _r(threshold)}
         if bool(flags & FLAG_IGNORE_FADE):
             text = 'It never fades: its fade node ignores fading (flag 0x8000).'
         elif not enabled:
@@ -525,33 +568,52 @@ class RenderStateTools:
                 'predictedFade': _r(predicted), 'fade': fade, 'engine': engine, 'uses': uses}
 
     @staticmethod
-    def _fade_rule(distance, lod_adjust, mult, mult_type, near, far, scale, min_alpha, enabled):
-        """(predicted alpha, why) by the decomp's fade rule."""
-        if not enabled:
-            return 1.0, 'fading is off'
-        if mult_type == 10:
-            return 1.0, 'imposters do not fade'
-        if mult is None or distance is None or lod_adjust is None or scale is None:
+    def _fade_rule(distance, lod_adjust, mults, mult_type, near, far, scale, min_alpha, enabled):
+        """(predicted fade or None, why) by the decomp: Fade::UpdateFade 0x00B4EB10 and IsWithinFadeDistance
+        0x00B4E030 (fnv_decomp src/bsshader/bsfadenode.cpp, lines cited). UpdateFade writes fade 1.0 when it keeps
+        the node and returns false (no write) when it is out of range; None = this rule does not set the fade."""
+        if not enabled:                                                   # line 624: fading off -> alpha 1.0
+            return 1.0, 'fading is off (UpdateFade line 624)'
+        if mult_type == 9:                                                # line 729
+            return 0.0, 'type 9 (invisible): IsWithinFadeDistance returns false (line 729)'
+        if mult_type == 6:                                                # lines 634-638, 656
+            return 0.0, 'type 6 (distant LOD): UpdateFade zeroes the fade and returns early (lines 634, 656)'
+        if mult_type == 10:                                               # line 641
+            return None, 'type 10 (imposter): UpdateFade returns true without setting the fade (line 641)'
+        if mult_type in (1, 4, 5):                                        # line 656
+            return None, ('type %d (%s): UpdateFade returns before any distance test (line 656); its fade is set '
+                          'elsewhere' % (mult_type, LOD_TYPES[mult_type]))
+        if far is not None and far > 2600.0:                              # lines 643-646
+            far, near = 2600.0, 1300.0
+            clamp = ' (far clamped to 2600, near 1300: lines 643-646)'
+        else:
+            clamp = ''
+        # line 632: the multiplier is 1.0 unless 0 < type < 11
+        mult = mults[mult_type] if (mult_type is not None and 0 < mult_type < 11 and mults) else 1.0
+        if mult is None or distance is None or lod_adjust is None or scale is None or near is None:
             return None, 'a value the rule needs could not be read'
-        if mult == 0.0:
-            return 1.0, 'its type multiplier is 0 (never fades)'
-        if mult < 0.0:
-            return 1.0, 'a negative type multiplier skips the test'
-        d = max(distance, 0.0) * (lod_adjust / mult)
-        near_limit, far_limit = near * scale, far * scale
-        if d > far_limit:
-            return 0.0, 'scaled distance %s is beyond the far fade %s' % (_r(d, 0), _r(far_limit, 0))
-        if d > near_limit and far_limit > near_limit:
+        if mult == 0.0:                                                   # line 680
+            return 1.0, 'its type multiplier is 0: always faded in (line 680)'
+        if mult < 0.0:                                                    # falls through to alpha 1.0
+            return 1.0, 'a negative type multiplier skips the distance test (line 661)'
+        d = max(distance, 0.0) * (lod_adjust / mult)                      # lines 663-667
+        near_limit, far_limit = near * scale, far * scale                 # lines 668-669
+        if d > far_limit:                                                 # line 670
+            return 0.0, 'scaled distance %s is beyond the far fade %s%s (line 670)' % (_r(d, 0), _r(far_limit, 0),
+                                                                                       clamp)
+        if d > near_limit and far_limit > near_limit:                     # lines 672-677
             fade = 1.0 - (d - near_limit) / (far_limit - near_limit)
             if min_alpha is not None and fade < min_alpha:
-                return 0.0, 'fade %s is under the minimum alpha %s' % (_r(fade), _r(min_alpha))
-            return fade, 'between the near %s and far %s fade' % (_r(near_limit, 0), _r(far_limit, 0))
-        return 1.0, 'within the near fade %s' % _r(near_limit, 0)
+                return 0.0, 'fade %s is under the minimum alpha %s (line 676)%s' % (_r(fade), _r(min_alpha), clamp)
+            return 1.0, ('between the near %s and far %s fade; kept at alpha 1.0 (line 689)%s'
+                         % (_r(near_limit, 0), _r(far_limit, 0), clamp))
+        return 1.0, 'within the near fade %s%s' % (_r(near_limit, 0), clamp)
 
     # ===================================================================================================== draw
-    def _stage_hooks(self, allow_unproven):
-        stages = [('culler', BS_CULL_APPEND, 1, 'BSCullingProcess::AppendVirtual (proven)'),
-                  ('submitted', RENDER_SHAPE, 1, 'NiDX9Renderer::Do_RenderShapeAlt (proven)')]
+    def _stage_hooks(self, allow_unproven, tri_shape=True):
+        stages = [('culler', BS_CULL_APPEND, 1, 'BSCullingProcess::AppendVirtual (proven)')]
+        if tri_shape:      # Do_RenderShapeAlt renders NiTriShapes only (verified.csv): strips etc. draw elsewhere
+            stages.append(('submitted', RENDER_SHAPE, 1, 'NiDX9Renderer::Do_RenderShapeAlt (proven)'))
         if allow_unproven:
             stages.append(('passes', SHADER_PASS_ADD, 2, 'BSShaderProperty::ShaderPassList::Add (decomp name)'))
         return stages
@@ -589,54 +651,84 @@ class RenderStateTools:
         if not geos:
             return verdict('%s has no geometry under its 3D root.' % r['formId'],
                            'The model has nodes but no shapes. Next: fnv_scene_graph.', ref=r['formId'], groups=[])
-        geo = geos[0]
+        shapes = [g for g in geos if 'TriShape' in (g['class'] or '')]
+        geo = shapes[0] if shapes else geos[0]          # the largest NiTriShape: the renderer hook only sees those
+        geos = [geo] + [g for g in geos if g is not geo]
         static = self._draw_static(r['ptr'], root, geo)
         with _DRAW_LOCK:
             leftovers = self._remove_leftovers()
             hooks, failed = [], []
             try:
-                for name, address, nargs, what in self._stage_hooks(allow_unproven):
+                for name, address, nargs, what in self._stage_hooks(allow_unproven, bool(shapes)):
                     try:
                         h = self._place(address, DRAW_PREFIX + name, nargs, geo['ptr'])
                     except Exception as e:  # noqa: BLE001 - one stage held by another tool must not stop the rest
                         failed.append({'stage': name, 'function': what, 'error': str(e)})
                         continue
-                    hooks.append((name, what, h, self.engine_ai._seq(h)))
+                    hooks.append({'name': name, 'what': what, 'h': h, 'since': self.engine_ai._seq(h), 'recs': [],
+                                  'lost': 0})
                 if not hooks:
                     raise ConvError('HOOK_REFUSED', 'No draw stage could be hooked: %s. Next: fnv_hooks list; remove '
                                     'what holds the functions.' % '; '.join(f['error'] for f in failed))
                 start = self.live.link.ping().get('frame') or 0
-                end = self._wait_frames(start, frames)
-                records = {name: self.agent.deep.records(h, since, limit=4096)[1] for name, _, h, since in hooks}
+                unknown = set()
+                end = self._wait_frames(start, frames, hooks, unknown)
             finally:
-                for _, _, h, _ in hooks:
-                    self.engine_ai._unhook(h)
-        return self._draw_result(r, geo, geos, static, hooks, failed, records, start, end, frames, leftovers)
+                for st in hooks:
+                    self.engine_ai._unhook(st['h'])
+        if not shapes:
+            failed.append({'stage': 'submitted', 'function': 'NiDX9Renderer::Do_RenderShapeAlt (proven)',
+                           'error': 'not traced: the model has no NiTriShape (its largest geometry is a %s, which '
+                                    'another renderer entry point draws)' % geo['class']})
+        return self._draw_result(r, geo, geos, static, hooks, failed, start, end, frames, leftovers, unknown)
 
-    def _wait_frames(self, start, frames):
+    def _drain(self, hooks, prev, frame, unknown):
+        """Read the new records of every stage now, so the 4096-record ring cannot wrap over a long window. Records
+        overwritten before they were read (or torn while read) are counted, and the frames since the last drain
+        become unknown instead of not reached."""
+        for st in hooks:
+            seq, recs, torn = self.agent.deep.records(st['h'], st['since'], limit=RING)
+            missed = max(0, (seq - RING + 1) - (st['since'] + 1))
+            st['since'] = max(st['since'], seq)
+            st['recs'].extend(recs)
+            if missed or torn:
+                st['lost'] += missed + torn
+                unknown.update(range(prev, frame + 1))
+
+    def _wait_frames(self, start, frames, hooks=(), unknown=None):
+        unknown = set() if unknown is None else unknown
         deadline = self.clock() + min(60.0, 5.0 + frames / 15.0)
-        frame = start
+        frame = prev = start
         while self.clock() < deadline:
             frame = self.live.link.ping().get('frame') or frame
+            self._drain(hooks, prev, frame, unknown)
+            prev = frame
             if frame >= start + frames:
                 return frame
             self.sleep(0.05)
+        self._drain(hooks, prev, frame, unknown)
         return frame
 
-    def _draw_result(self, r, geo, geos, static, hooks, failed, records, start, end, frames, leftovers):
+    def _draw_result(self, r, geo, geos, static, hooks, failed, start, end, frames, leftovers, unknown=()):
         window = list(range(start + 1, end + 1))
+        records = {st['name']: st['recs'] for st in hooks}
         seen = {name: {rec[22] for rec in recs} for name, recs in records.items()}
-        hooked = {name for name, _, _, _ in hooks}
+        hooked = set(records)
         states = []
         for f in window:
             if 'submitted' in hooked and f in seen['submitted']:
                 states.append('drawn')
+            elif f in unknown:
+                states.append('unknown')                 # records of this frame may have been lost
             elif 'culler' in hooked and f in seen['culler']:
-                states.append('reached_not_drawn')
-            else:
+                # without the renderer stage there is no evidence it was not drawn
+                states.append('reached_not_drawn' if 'submitted' in hooked else 'reached')
+            elif 'culler' in hooked:
                 states.append('not_reached')
+            else:
+                states.append('unknown')
         groups = []
-        for state in ('drawn', 'reached_not_drawn', 'not_reached'):
+        for state in ('drawn', 'reached_not_drawn', 'reached', 'not_reached', 'unknown'):
             idx = [f for f, s in zip(window, states) if s == state]
             if idx:
                 runs, first, prev = [], idx[0], idx[0]
@@ -649,9 +741,10 @@ class RenderStateTools:
                         prev = f
                 groups.append({'state': state, 'frames': len(idx), 'runs': runs[:10], 'moreRuns': len(runs) > 10})
         stages = []
-        for name, what, _h, _s in hooks:
-            recs = records[name]
-            row = {'stage': name, 'function': what, 'calls': len(recs), 'frames': len(seen[name])}
+        for st in hooks:
+            name, what, recs = st['name'], st['what'], st['recs']
+            row = {'stage': name, 'function': what, 'calls': len(recs), 'frames': len(seen[name]),
+                   'recordsLost': st['lost']}
             callers = Counter(rec[5] for rec in recs)
             row['byCaller'] = [{'caller': self.agent._name_of(a) if hasattr(self.agent, '_name_of') else _hex(a),
                                 'count': n} for a, n in callers.most_common(5)]
@@ -663,8 +756,8 @@ class RenderStateTools:
             text = 'The game drew no frames during the window (paused, in a menu, or loading).'
         else:
             counts = {g['state']: g['frames'] for g in groups}
-            parts = ['%s %d' % (s.replace('_', ' '), counts[s]) for s in ('drawn', 'reached_not_drawn', 'not_reached')
-                     if s in counts]
+            parts = ['%s %d' % (s.replace('_', ' '), counts[s])
+                     for s in ('drawn', 'reached_not_drawn', 'reached', 'not_reached', 'unknown') if s in counts]
             text = 'Over %d frames: %s.' % (len(window), ', '.join(parts))
         causes = self._draw_causes(static, groups)
         return verdict(text,
@@ -704,8 +797,9 @@ class RenderStateTools:
 
     @staticmethod
     def _draw_causes(static, groups):
-        if not any(g['state'] != 'drawn' for g in groups):
-            return []
+        states = {g['state'] for g in groups}
+        if not states & {'reached_not_drawn', 'not_reached'}:
+            return []           # drawn, reached (renderer not traced) or unknown frames give no evidence of a cause
         out = []
         if static['appCulledOnPath']:
             out.append('A node on its path is app-culled (hidden on purpose): %s.' % ', '.join(static['appCulledOnPath']))
@@ -719,7 +813,7 @@ class RenderStateTools:
         if any(g['state'] == 'reached_not_drawn' for g in groups):
             out.append('It passed culling but the renderer did not draw it in those frames (an alpha or shader pass '
                        'dropped it, or it draws through another path).')
-        if not out:
+        if not out and 'not_reached' in states:
             out.append('Not reached by the culler: outside the view, behind the camera, or culled by a parent.')
         return out
 
