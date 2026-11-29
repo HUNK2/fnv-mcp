@@ -308,16 +308,30 @@ class SystemsTests(Base):
         self.m.word(g.DATA_HANDLER_PTR, dh)
         return dh
 
-    def test_reputation_values_and_engine_rank(self):
+    def test_reputation_values_and_rank_rule_without_a_call(self):
+        dh = self.handler()
+        rep = self.m.form(0x1000, cls='TESReputation', name='RepNVNCR')
+        self.m.put(rep + 0x40, struct.pack('<3f', 100.0, 30.0, 60.0))
+        other = self.m.form(0x1001, cls='TESFaction', name='NotARep')
+        self.m.slist(dh + 0x90, [rep, other])
+        for setting, value in zip(g.REPUTATION_THRESHOLDS, (0.1, 0.25, 0.5)):
+            self.m.put(setting + 4, struct.pack('<f', value))
+        calls = len(self.agent.link.calls)
+        out = self.t.reputation()
+        row = out['rows'][0]
+        self.assertEqual((row['fame'], row['infamy'], row['fameRank'], row['infamyRank']),
+                         (30.0, 60.0, 'medium', 'high'))
+        self.assertEqual(out['skipped'], 1)                      # the non-reputation pointer is not read
+        self.assertEqual(len(self.agent.link.calls), calls)      # no engine call
+        self.assertIn('1 with fame or infamy', out['verdict'])
+
+    def test_reputation_rank_unknown_without_the_settings(self):
         dh = self.handler()
         rep = self.m.form(0x1000, cls='TESReputation', name='RepNVNCR')
         self.m.put(rep + 0x40, struct.pack('<3f', 100.0, 30.0, 0.0))
         self.m.slist(dh + 0x90, [rep])
-        self.agent.link.eax[(g.GET_REPUTATION_LEVEL, rep, 1)] = 2
-        out = self.t.reputation()
-        row = out['rows'][0]
-        self.assertEqual((row['fame'], row['infamy'], row['fameRank'], row['infamyRank']), (30.0, 0.0, 'medium', 'none'))
-        self.assertIn('1 with fame or infamy', out['verdict'])
+        row = self.t.reputation()['rows'][0]
+        self.assertEqual((row['fameRank'], row['infamyRank']), (None, None))
 
     def test_challenges_progress_and_completed_bit(self):
         dh = self.handler()
@@ -371,9 +385,9 @@ class EffectsLogTests(Base):
         refused = out['rows'][0]
         self.assertEqual(refused['target']['formId'], '00000100')
         self.assertEqual(refused['itemType'], 'poison')
-        self.assertEqual(refused['resist'], {'actorValue': 'PoisonResist', 'value': 100.0})
+        self.assertEqual(refused['resist'], {'actorValue': 'PoisonResist', 'valueNow': 100.0})
         self.assertIn('Fully resisted', refused['reason'])
-        self.assertEqual(refused['magnitude'], 5.0)
+        self.assertEqual(refused['requestedMagnitude'], 5.0)
         self.assertEqual(out['rows'][1]['outcome'], 'stacked')
 
     def test_read_without_start_says_what_to_do(self):
@@ -477,17 +491,9 @@ class BarkTests(Base):
         self.assertEqual(out['queue'][0]['bark'], 'out of ammo')
         self.assertEqual(out['teammates'][0]['formId'], '00000100')
         self.assertEqual(out['teammateCount'], 1)
-        self.assertNotIn('triggered', out)
-
-    def test_trigger_needs_allow_unproven_and_runs_guarded(self):
-        with self.assertRaises(ConvError):
-            self.t.barks('out_of_ammo', 'ede')
-        out = self.t.barks('out_of_ammo', 'ede', allow_unproven=True)
-        self.assertEqual(out['triggered']['bark'], 'out of ammo')
-        call = self.agent.link.calls[-1]
-        self.assertEqual((int(call[0], 16), call[1], int(call[2], 16)), (g.BARK_TRIGGER, 'ig', self.agent.buffer + 0x300))
-        with self.assertRaises(ConvError):
-            self.t.barks('shouting', 'ede', allow_unproven=True)
+        self.assertIsNone(out['trigger'])                       # fix round 1 (I2): no test trigger
+        self.assertIn('probable', out['triggerReason'])
+        self.assertEqual(self.agent.link.calls, [])
 
 
 if __name__ == '__main__':

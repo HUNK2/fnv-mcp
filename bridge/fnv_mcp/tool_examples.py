@@ -562,7 +562,7 @@ ACTIONS = {
         'log': 'Each attempt to apply an effect: added, stacked or refused, and why.'},
     'fnv_actor_ai': {
         'state': 'What an actor is doing: package, process, combat target, detection.',
-        'barks': 'The follower bark queue and teammates; a test bark.',
+        'barks': 'The follower bark queue and teammates.',
         'census': 'Which actor is in which process list.'},
     'fnv_reaction': {
         'relation': 'How two actors relate and the rule that decides hostility.',

@@ -100,11 +100,9 @@ MUTATING_CASES = {
     ('fnv_perk_entries', 'evaluate'): {'action': 'evaluate', 'entry_point': 9, 'value': 100},
     # hooks the detection formula and calls CalculateDetectionLevel for the call (round 4 Y3)
     ('fnv_detection', 'recompute'): {'observer': 'player', 'recompute': True},
-    # tool build task 6: observe-only hooks until mode=stop; the bark test trigger calls the engine
+    # tool build task 6: observe-only hooks until mode=stop
     ('fnv_effects', 'log'): {'action': 'log', 'mode': 'start'},
     ('fnv_combat', 'plan'): {'action': 'plan', 'mode': 'start'},
-    ('fnv_actor_ai', 'barks_trigger'): {'action': 'barks', 'bark': 'out_of_ammo', 'ref': 'player',
-                                        'allow_unproven': True},
 }
 READ_CASES = {
     'fnv_probe': {'action': 'status'},
@@ -130,7 +128,6 @@ READ_CASES = {
     'fnv_detection': {'observer': 'player'},                               # stored records only (Y3)
     'fnv_effects': {'ref': 'player'},
     'fnv_combat': {'action': 'threat'},
-    'fnv_actor_ai': {'action': 'barks'},
 }
 
 # Release plan Task 1.2 (audit B2): calls that put agent-chosen code or files into the game or its mod profile need

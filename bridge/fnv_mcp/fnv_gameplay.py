@@ -8,14 +8,14 @@ Each action is a new action on an existing tool:
   fnv_reaction crimes           the five crime lists of ProcessLists, witnesses, reported, guards responding
   fnv_combat plan               hooks CombatPlanner ExpandNode (observe only)
   fnv_combat threat             the combat manager's threat map, reserved cover and each group's strategy
-  fnv_actor_ai barks            the follower bark queue and the player's teammates; a test trigger (allow_unproven)
+  fnv_actor_ai barks            the follower bark queue and the player's teammates (no trigger: fix round 1)
   fnv_actor_ai census           which actor is in which process list (high, middle high, middle low, low)
   fnv_vats_odds queue           the VATS command queue and mode
 
 Every address and layout is in fnv_facts.GAMEPLAY_FACTS with its proof status; none of them was checked in the game
 when this was written (live: pending; bridge/docs/history/livecheck-nt-gameplay.md). Functions with a decomp name
 only (FindCrime 0x00972570, ExpandNode 0x009950C0, AddActiveEffect, StackActiveEffect) are never called: they are
-hooked to observe or not used at all. The bark trigger (probable) is called only with allow_unproven, guarded.
+hooked to observe or not used at all. No action calls an engine function on a pointer it walked.
 """
 import math
 import struct
@@ -42,8 +42,10 @@ MISC_STAT_COUNT = 43
 ADD_ACTIVE_EFFECT = 0x00823210       # MagicTarget::AddActiveEffect (decomp name), thiscall (caster, item, effect) -> bool
 STACK_ACTIVE_EFFECT = 0x00824C00     # MagicTarget::StackActiveEffect (decomp name), thiscall (item, caster, effect) -> bool
 EXPAND_NODE = 0x009950C0             # CombatPlanner ExpandNode (class proven, decomp name), thiscall (node, out) -> bool
-GET_REPUTATION_LEVEL = 0x00616950    # TESReputation::GetReputationLevel (proven), thiscall (kind 1 fame, 0 infamy)
-BARK_TRIGGER = 0x008D6050            # FollowerBarkEntry::Trigger (probable, CommonLibNV), thiscall on an entry
+# TESReputation::GetReputationLevel 0x00616950 (proven) compares fame (or infamy) / maximum with three game settings;
+# fnv_systems reputation does the same comparison in Python on values it reads (fix round 1, I1: no engine call
+# from a read action on pointers of an unverified list). Settings: the value is at +4 (FUN_00403e20, decomp).
+REPUTATION_THRESHOLDS = (0x011CBA7C, 0x011CBC70, 0x011CBD68)
 
 FX_LABELS = ('fnvmcp_fx_add', 'fnvmcp_fx_stack')
 PLAN_LABEL = 'fnvmcp_cplan'
@@ -172,10 +174,10 @@ class GameplayTools(EngineAITools):
         _, stacks, lost_s = self.agent.deep.records(hooks[FX_LABELS[1]], since[1], limit=4096)
         self._fx_since = (self._seq(hooks[FX_LABELS[0]]), self._seq(hooks[FX_LABELS[1]]))
         rows = self._effect_rows(adds, stacks)
-        rows = rows[-int(limit):]
         counts = {}
         for r in rows:
             counts[r['outcome']] = counts.get(r['outcome'], 0) + 1
+        rows = rows[-int(limit):]
         refused = counts.get('refused', 0)
         return verdict('%d effect attempts: %s' % (len(rows), ', '.join('%d %s' % (v, k) for k, v in sorted(counts.items())) or 'none'),
                        ('%d refused: each row names the likely branch of AddActiveEffect.' % refused) if refused else
@@ -236,10 +238,10 @@ class GameplayTools(EngineAITools):
                    'target': names(actor) if actor else None, 'caster': names(casters.get(e['caster'])),
                    'item': names(e['item']), 'itemType': _name(SPELL_TYPES, spell_type),
                    'effect': names(mgef) if mgef else None,
-                   'magnitude': _r(_f(struct.unpack_from('<I', s, 0x1C)[0]), 3),
-                   'duration': _r(_f(struct.unpack_from('<I', s, 0x20)[0]), 3),
+                   'requestedMagnitude': _r(_f(struct.unpack_from('<I', s, 0x1C)[0]), 3),
+                   'requestedDuration': _r(_f(struct.unpack_from('<I', s, 0x20)[0]), 3),
                    'source': names(struct.unpack_from('<I', s, 0x3C)[0]),
-                   'hostile': hostile, 'resist': {'actorValue': resist_name, 'value': resist} if resist_name else None}
+                   'hostile': hostile, 'resist': {'actorValue': resist_name, 'valueNow': resist} if resist_name else None}
             if e['kind'] == 'stack':
                 row['outcome'] = 'stacked' if e['returned'] else 'not stacked'
                 row['reason'] = ('Its duration was added to the same item already on the target (StackActiveEffect).'
@@ -256,7 +258,7 @@ class GameplayTools(EngineAITools):
         if added:
             return 'Added (or merged into the running script effect of the same item).'
         if spell_type != 4 and resist_name and isinstance(resist, (int, float)) and resist >= 100:
-            return ('Fully resisted: %s is %s, so the effectiveness is 0 or less (the "FULLY RESISTED" branch).'
+            return ('Fully resisted: %s is %s now, so the effectiveness was 0 or less (the "FULLY RESISTED" branch).'
                     % (resist_name, resist))
         if hostile and actor:
             return ('Refused as hostile, or the target is not valid for it: the effect is hostile and AddActiveEffect '
@@ -270,41 +272,47 @@ class GameplayTools(EngineAITools):
         dh = self._ptr(DATA_HANDLER_PTR)
         if not dh:
             raise LiveError('UNREADABLE', 'The data handler pointer 0x%08X is empty.' % DATA_HANDLER_PTR)
-        reps = self._list(dh + 0x90, 400)
+        listed = self._list(dh + 0x90, 400)
+        classes = self.live.rtti(listed) if listed else {}
+        reps = [p for p in listed if (classes.get(p) or {}).get('class') == 'TESReputation']
         raws = self.live.reads([(p + 0x40, 0x0C) for p in reps]) if reps else []
-        calls = []
-        for p in reps:
-            calls += [('call', word(GET_REPUTATION_LEVEL), 'i', word(p), '0', word(1)),
-                      ('call', word(GET_REPUTATION_LEVEL), 'i', word(p), '0', word(0))]
-        results = self.link.batch(calls) if calls else []
+        thresholds = [None if v is None else _f(v) for v in self.live.u32s([a + 4 for a in REPUTATION_THRESHOLDS])]
         names = self._names(reps)
         rows = []
-        for k, (p, raw) in enumerate(zip(reps, raws)):
+        for p, raw in zip(reps, raws):
             if not raw:
                 continue
             mx, fame, infamy = struct.unpack('<3f', raw)
-            ranks = []
-            for res in results[2 * k:2 * k + 2]:
-                ranks.append(int(res['eax'], 16) & 0xFF if res.get('ok') else None)
             info = names(p) or {}
-            row = {'reputation': info.get('formId'), 'editorId': info.get('editorId'), 'name': info.get('name'),
-                   'fame': _r(fame, 2), 'infamy': _r(infamy, 2), 'maximum': _r(mx, 2),
-                   'fameRank': _name(REPUTATION_RANKS, ranks[0]) if ranks else None,
-                   'infamyRank': _name(REPUTATION_RANKS, ranks[1]) if len(ranks) > 1 else None}
-            rows.append(row)
+            rows.append({'reputation': info.get('formId'), 'editorId': info.get('editorId'), 'name': info.get('name'),
+                         'fame': _r(fame, 2), 'infamy': _r(infamy, 2), 'maximum': _r(mx, 2),
+                         'fameRank': self._rank(fame, mx, thresholds), 'infamyRank': self._rank(infamy, mx, thresholds)})
         if name:
             key = name.lower()
             rows = [r for r in rows if key in str(r.get('editorId') or '').lower() or key in str(r.get('name') or '').lower()]
         known = [r for r in rows if (r['fame'] or 0) > 0 or (r['infamy'] or 0) > 0]
         return verdict('%d reputations, %d with fame or infamy' % (len(rows), len(known)),
-                       "fame/infamy are the faction's TESReputation values (+0x44, +0x48, of the maximum +0x40); the "
-                       "ranks come from the game's GetReputationLevel. Change one with fnv_run_script AddReputation.",
+                       "fame/infamy are the faction's TESReputation values (+0x44, +0x48, of the maximum +0x40); each "
+                       'rank compares value / maximum with the three settings GetReputationLevel uses. Change one with '
+                       'fnv_run_script AddReputation.',
+                       skipped=len(listed) - len(reps),
                        **page(rows, limit=limit, offset=offset),
                        uses=['TESDataHandler 0x011C3F2C reputation list +0x90 (CommonLibNV TESDataHandler.h)',
                              'TESReputation +0x40 maximum, +0x44 fame, +0x48 infamy (CommonLibNV; GetPositiveRatio '
                              '0x00616A20 and GetNegativeRatio 0x00616A40, proven, read them)',
-                             'TESReputation::GetReputationLevel 0x00616950 (proven), called'],
+                             'rank rule of TESReputation::GetReputationLevel 0x00616950 (proven; not called) with '
+                             'its settings 0x011CBA7C, 0x011CBC70, 0x011CBD68 (value +4)'],
                        live='pending: see docs/history/livecheck-nt-gameplay.md')
+
+    @staticmethod
+    def _rank(value, maximum, thresholds):
+        """GetReputationLevel's rule: ratio in [t1, t2) 1, [t2, t3) 2, >= t3 3, else 0."""
+        if None in thresholds or not maximum or not math.isfinite(value) or not math.isfinite(maximum):
+            return None
+        ratio = value / maximum
+        t1, t2, t3 = thresholds
+        rank = 3 if ratio >= t3 else 2 if ratio >= t2 else 1 if ratio >= t1 else 0
+        return REPUTATION_RANKS[rank]
 
     def challenges(self, name=None, limit=100, offset=0):
         self.live.in_game()
@@ -632,7 +640,7 @@ class GameplayTools(EngineAITools):
         return out
 
     # ================================================================== fnv_actor_ai barks
-    def barks(self, bark=None, ref=None, allow_unproven=False):
+    def barks(self):
         self.live.in_game()
         player = self._ptr(PLAYER_PTR)
         entries = self._list(BARK_LIST, 100)
@@ -657,34 +665,11 @@ class GameplayTools(EngineAITools):
                             'bark entry {speaker, type, two tick deadlines} (CommonLibNV FollowerBarkEntry.h)',
                             'PlayerCharacter teammates +0x5FC, count +0xD68 (CommonLibNV PlayerCharacter.h)'],
                       live='pending: see docs/history/livecheck-nt-gameplay.md')
-        if bark is not None:
-            out['triggered'] = self._bark_trigger(bark, ref, allow_unproven)
+        out['trigger'] = None
+        out['triggerReason'] = ('No test trigger: FollowerBarkEntry::Trigger 0x008D6050 is only probable and its '
+                                'callers queue and later delete the entry it runs on, so a bridge-made entry is not '
+                                'safe. Make the situation instead (damage the teammate, empty its ammo).')
         return out
-
-    def _bark_trigger(self, bark, ref, allow_unproven):
-        if not allow_unproven:
-            raise ConvError('NOT_PROVEN', 'The bark trigger (FollowerBarkEntry::Trigger 0x008D6050) is a probable name, '
-                            'not proven. Next: pass allow_unproven=true; the call runs guarded.')
-        kind = bark if isinstance(bark, int) else (BARK_TYPES.index(str(bark).replace('_', ' ').lower())
-                                                   if str(bark).replace('_', ' ').lower() in BARK_TYPES else None)
-        if kind is None and str(bark).isdigit():
-            kind = int(bark)
-        if kind is None or not 0 <= kind < len(BARK_TYPES):
-            raise ConvError('BAD_ARGUMENTS', 'bark is one of: %s.' % ', '.join(t.replace(' ', '_') for t in BARK_TYPES))
-        if not ref:
-            raise ConvError('BAD_ARGUMENTS', 'A bark trigger needs ref: the teammate who speaks.')
-        speaker = self._ref(ref)
-        if speaker['class'] not in ACTOR_CLASSES[:3]:
-            raise LiveError('NOT_AN_ACTOR', '%s is not an NPC or creature' % ref)
-        buf = self.agent._buffer() + 0x300
-        self.link.one('wr', word(buf), struct.pack('<IiII', speaker['ptr'], kind, 0, 0).hex())
-        result = self.link.one('call', word(BARK_TRIGGER), 'ig', word(buf), '0')
-        if not result.get('ok'):
-            raise LiveError('CALL_FAULTED', 'The bark trigger faulted (guarded; the game kept running): %s'
-                            % result.get('error'), result)
-        return {'speaker': speaker['formId'], 'bark': BARK_TYPES[kind],
-                'note': 'Trigger ran guarded on a bark entry built in the bridge buffer; a non-teammate or an actor '
-                        'with no line for that bark says nothing.'}
 
     # ================================================================== fnv_actor_ai census
     def census(self, ref=None, limit=100, offset=0):

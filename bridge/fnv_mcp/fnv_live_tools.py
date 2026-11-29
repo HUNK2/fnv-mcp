@@ -58,11 +58,9 @@ MUTATING_ACTIONS = {
     # screen effects and engine shader swaps change what the game draws; restore and remove undo them
     'fnv_shader': {'effect_add', 'effect_set', 'effect_remove', 'replace', 'restore'},
     'fnv_systems': {'formula', 'sweep', 'barter'},
-    # task 6: observe-only hooks (AddActiveEffect/StackActiveEffect, ExpandNode) until mode=stop; the bark test
-    # trigger calls the engine (barks with bark= given is labelled barks_trigger)
+    # task 6: observe-only hooks (AddActiveEffect/StackActiveEffect, ExpandNode) until mode=stop
     'fnv_effects': {'log'},
     'fnv_combat': {'plan'},
-    'fnv_actor_ai': {'barks_trigger'},
     'fnv_leveled_roll': {'seed'},
     'fnv_test': '*',
     'fnv_session': {'start', 'end'},
@@ -153,7 +151,7 @@ FNV_LIVE_TOOLS = {
     'fnv_player': ('read', 'player position, cell, health, AP, level, SPECIAL, skills, active effects'),
     'fnv_ref': ('read', 'any reference: base, position, cell, owner, lock, flags, class, extra data'),
     'fnv_refs_near': ('read', 'references around the player within a radius, nearest first'),
-    'fnv_actor_ai': ('act', 'actor AI: package, procedure, process level, combat target, detection, state; bark '
+    'fnv_actor_ai': ('read', 'actor AI: package, procedure, process level, combat target, detection, state; bark '
                             'queue and teammates; which actor is in which process list'),
     'fnv_quest': ('read', "quest: stage, stage list done flags, objectives with text and state, script variables (state); where each objective's markers point and why a marker is missing (targets)"),
     'fnv_actor_values': ('read', 'actor values with base, permanent and temporary parts and the effects behind them'),
@@ -888,16 +886,14 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         neighbours), nearest first; filter by form type code (42 NPC, 43 creature...) or base form id."""
         return await invoke('fnv_refs_near', lambda: live.refs_near(radius, form_type, limit, base))
 
-    @server.tool(annotations=act)
+    @server.tool(annotations=read)
     async def fnv_actor_ai(ref: Ref | None = None, action: Literal['state', 'barks', 'census'] = 'state',
-                           bark: Annotated[str, Field(max_length=40)] | None = None, allow_unproven: bool = False,
                            limit: Annotated[int, Field(ge=1, le=500)] = 100) -> result_type:
-        """What an actor's AI is doing. state (default) ref: current package (form, type, procedure), process level,
-        combat target, detection both ways, dead/unconscious/sitting/sleeping/knocked state, teammate, AI values.
-        barks: bark queue and teammates. census: actors per process list (high...low); ref: its list."""
+        """What an actor's AI is doing. state (default) ref: package (form, type, procedure), process level, combat
+        target, detection both ways, life and pose state, teammate, AI values. barks: bark queue, teammates. census:
+        actors per process list; ref: its list."""
         if action == 'barks':
-            return await invoke('fnv_actor_ai', lambda: gameplay.barks(bark, ref, allow_unproven),
-                                action='barks_trigger' if bark is not None else 'barks')
+            return await invoke('fnv_actor_ai', lambda: gameplay.barks(), action='barks')
         if action == 'census':
             return await invoke('fnv_actor_ai', lambda: gameplay.census(ref, limit), action='census')
         return await invoke('fnv_actor_ai', lambda: live.actor_ai(gameplay.need(ref, 'state needs ref')), action='state')
@@ -925,9 +921,9 @@ def register(server, project, annotations, result_type, maintain=False, offline=
     async def fnv_effects(ref: Ref | None = None, action: Literal['list', 'log'] = 'list',
                           mode: Literal['start', 'read', 'stop'] = 'read',
                           limit: Annotated[int, Field(ge=1, le=500)] = 50) -> result_type:
-        """Active effects on an actor. list (default) ref: the spell/ingestible/ability, the base effect, the source
-        item (armor, weapon), magnitude, duration, elapsed time, the actor value affected, active/applied flags.
-        log (hooks AddActiveEffect, StackActiveEffect): each attempt, added, stacked or refused, and why."""
+        """Active effects on an actor. list (default) ref: source (spell, item), base effect, magnitude, duration,
+        elapsed, actor value, flags. log (hooks AddActiveEffect, StackActiveEffect): each attempt, added, stacked or
+        refused, and why."""
         if action == 'log':
             return await invoke('fnv_effects', lambda: gameplay.effects_log(mode, ref, limit), action='log')
         return await invoke('fnv_effects', lambda: live.effects(gameplay.need(ref, 'list needs ref')), action='list')
@@ -1598,10 +1594,9 @@ def register(server, project, annotations, result_type, maintain=False, offline=
     async def fnv_reaction(actor: Ref | None = None, other: Ref = 'player',
                            action: Literal['relation', 'crimes'] = 'relation',
                            limit: Annotated[int, Field(ge=1, le=500)] = 50) -> result_type:
-        """How two actors relate and why. relation (default) actor [other]: hostile or not (the engine's
-        IsHostileTo, the check behind GetShouldAttack), the faction fight reaction, the faction pair that decides
-        it, disposition, crime anger, teammates, aggression and the rule branch that decided hostility. crimes
-        [actor]: crimes on record: criminal, witnesses, reported, guards responding."""
+        """How two actors relate and why. relation (default) actor [other]: hostile or not (IsHostileTo, behind
+        GetShouldAttack), fight reaction and the faction pair behind it, disposition, crime anger, teammates,
+        aggression, the deciding rule branch. crimes [actor]: criminal, witnesses, reported, guards."""
         if action == 'crimes':
             return await invoke('fnv_reaction', lambda: gameplay.crimes(actor, limit), action='crimes')
         return await invoke('fnv_reaction', lambda: engine_ai.reaction(gameplay.need(actor, 'relation needs actor'), other), action='relation')
@@ -1610,9 +1605,9 @@ def register(server, project, annotations, result_type, maintain=False, offline=
     async def fnv_combat(actor: Ref | None = None, action: Literal['state', 'plan', 'threat'] = 'state',
                          mode: Literal['start', 'read', 'stop'] = 'read',
                          limit: Annotated[int, Field(ge=1, le=500)] = 50) -> result_type:
-        """An actor's combat state from its combat controller (state, default): target, current procedure, action,
-        weapon, combat style, the combat group's targets and members. plan (hooks ExpandNode): nodes searched, dead
-        ends, costs. threat: threat map, reserved cover, group strategy."""
+        """An actor's combat controller (state, default): target, procedure, action, weapon, style, the group's
+        targets and members. plan (hooks ExpandNode): nodes searched, dead ends, costs. threat: threat map, reserved
+        cover, group strategy."""
         if action == 'plan':
             return await invoke('fnv_combat', lambda: gameplay.combat_plan(mode, actor, limit), action='plan')
         if action == 'threat':
@@ -1808,9 +1803,8 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                             include_terms: bool = True, action: Literal['odds', 'queue'] = 'odds') -> result_type:
         """VATS hit chance for every target and limb VATS offers now (or a given target), computed with the game's
         CombatFormulas::GetVATSChanceToHit and the perk layer, with the percent the menu shows next to what it
-        stored. terms explains the gun formula: spread cone at the distance, target area, visibility, limb to-hit
-        and the settings involved. Without VATS open, pass target (and limb) to compute as if fully visible.
-        queue: VATS mode and command queue."""
+        stored. Without VATS open, pass target (and limb) to compute as if fully visible. queue: VATS mode and
+        command queue."""
         if action == 'queue':
             return await invoke('fnv_vats_odds', lambda: gameplay.vats_queue(), action='queue')
         return await invoke('fnv_vats_odds', lambda: world.vats_odds(target, limb, include_terms), action='odds')
@@ -2738,8 +2732,8 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         those inputs, guarded. sweep name args index start stop [steps]: one argument over a range. progression:
         level, XP, the XP the next level needs. needs: hardcore values and radiation. perk name=<PERK>: can the player
         take it now, and the requirement or condition that fails. barter args=[items] [name=vendor]: buy and sell
-        price of each item as the barter menu computes them (skill multipliers, perks on the buy price). zone
-        name=<ECZN>: the level the zone uses now, its minimum and maximum. crime: karma (New Vegas keeps no
+        price of each item as the barter menu computes them. zone
+        name=<ECZN>: its level now, minimum and maximum. crime: karma (New Vegas keeps no
         bounty). reputation, challenges, stats [name]: fame/infamy, challenge progress, misc stats."""
         if action == 'reputation':
             return await invoke('fnv_systems', lambda: gameplay.reputation(name, limit), 'read', action=action)

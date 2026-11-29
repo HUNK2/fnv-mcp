@@ -143,7 +143,7 @@ ACTION_PARAMS = {
     }},
     'fnv_actor_ai': {'actions': {
         'state': {'ref'},
-        'barks': {'bark', 'ref', 'allow_unproven'},
+        'barks': set(),
         'census': {'ref', 'limit'},
     }},
     'fnv_reaction': {'actions': {

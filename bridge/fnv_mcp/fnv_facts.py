@@ -149,8 +149,9 @@ GAMEPLAY_FACTS = {
         'evidence': 'maximum +0x40, fame +0x44, infamy +0x48: GetPositiveRatio 0x00616A20 and GetNegativeRatio '
                     '0x00616A40 (proven)'},
     'TESReputation::GetReputationLevel': {
-        'address': 0x00616950, 'proof': 'proven', 'use': 'call', 'live': 'pending',
-        'evidence': 'thiscall (kind: 1 fame, 0 infamy) -> rank 0..3 (fnvsym review:community-42)'},
+        'address': 0x00616950, 'proof': 'proven', 'use': 'none (its rule is re-done in Python)', 'live': 'pending',
+        'evidence': 'rank 0..3 from value / maximum against the settings 0x011CBA7C, 0x011CBC70, 0x011CBD68 (value '
+                    '+4, FUN_00403e20); fnvsym review:community-42'},
     'TESChallenge.progress': {
         'offset': 0x6C, 'proof': 'proven reader', 'live': 'pending',
         'evidence': 'data +0x54 (type, threshold, flags, interval), progress +0x6C, flags +0x70 bit 2 completed '
@@ -193,8 +194,9 @@ GAMEPLAY_FACTS = {
         'evidence': 'decomp followerbarks.cpp UpdateBarks 0x008D5BC0 walks it; entry {speaker, type, two tick '
                     'deadlines} (CommonLibNV)'},
     'FollowerBarkEntry::Trigger': {
-        'address': 0x008D6050, 'proof': 'probable', 'use': 'call (allow_unproven, guarded)', 'live': 'pending',
-        'evidence': 'CommonLibNV Offsets.h Trigger 0x4D6050; fnvsym review:community-187'},
+        'address': 0x008D6050, 'proof': 'probable', 'use': 'none (trigger dropped, fix round 1)', 'live': 'pending',
+        'evidence': 'CommonLibNV Offsets.h Trigger 0x4D6050; fnvsym review:community-187; its callers queue and '
+                    'delete the entry, so no bridge-made entry is passed to it'},
     'PlayerCharacter.teammates': {
         'offset': 0x5FC, 'proof': 'CommonLibNV', 'live': 'pending',
         'evidence': 'PlayerCharacter.h pListOfTeammates +0x5FC, iTeammateCount +0xD68'},

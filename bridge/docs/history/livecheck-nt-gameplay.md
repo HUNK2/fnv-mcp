@@ -8,7 +8,7 @@ check that passed (or fix the offset) as you go.
 
 - Run the branch's server in-process (CLAUDE.md "Live testing"), or point the registered server at this worktree.
   Never use the MCP tools and an in-process script at the same time.
-- Project with `fnv.engine_control: full` (the hook actions and the bark trigger need it).
+- Project with `fnv.engine_control: full` (the hook actions need it).
 - `fnv_game launch start=coc:GoodspringsSaloon` (or a dev save in Goodsprings), then `fnv_status`.
 - After each hook check, `fnv_hooks action=list` must show no `fnvmcp_fx_*` / `fnvmcp_cplan` hook left.
 
@@ -36,13 +36,16 @@ Facts: `MagicTarget::AddActiveEffect`, `MagicTarget::StackActiveEffect`, `Active
 
 ## R23 `fnv_systems reputation / challenges / stats`
 
-Facts: `TESDataHandler.reputations`, `TESReputation.values`, `TESReputation::GetReputationLevel`,
-`TESChallenge.progress`, `MiscStats.table`.
+Facts: `TESDataHandler.reputations`, `TESReputation.values`, `TESReputation::GetReputationLevel` (its rule only,
+re-done in Python with the three threshold settings; fix round 1 calls nothing), `TESChallenge.progress`,
+`MiscStats.table`.
 
 1. `fnv_systems action=reputation` -> about 13-20 rows (RepNVGoodsprings, RepNVNCR...), `maximum` > 0. Compare one
    with the script: `fnv_run_script source="GetReputation RepNVGoodsprings 0"` (fame) and `... 1` (infamy). Pass:
-   equal values. Then `fnv_run_script source="AddReputation RepNVGoodsprings 0 3"` (or the console) and read again:
-   fame grows, `fameRank` follows `GetReputationThreshold`.
+   equal values, and `skipped` is 0 (every pointer of the list is a TESReputation; more than 0 means the +0x90
+   offset is wrong). Then `fnv_run_script source="AddReputation RepNVGoodsprings 0 3"` (or the console) and read again:
+   fame grows, and `fameRank` matches what the Pip-Boy shows (ranks are fame / maximum against the settings
+   0x011CBA7C, 0x011CBC70, 0x011CBD68, value at +4).
 2. `fnv_systems action=challenges` -> about 100+ rows; a fresh character has `completed: false` almost everywhere.
    Compare one with `fnv_run_script source="GetChallengeCompleted <CHAL id>"`. Pass: same completed flag, `progress`
    rises after a kill for a kill challenge.
@@ -80,16 +83,15 @@ Facts: `CombatPlanner::ExpandNode` (hook only).
 
 ## R31 `fnv_actor_ai barks`
 
-Facts: `FollowerBarks.queue`, `PlayerCharacter.teammates`, `FollowerBarkEntry::Trigger`.
+Facts: `FollowerBarks.queue`, `PlayerCharacter.teammates`. (`FollowerBarkEntry::Trigger` is not used: fix round 1
+dropped the test trigger.)
 
 1. Recruit or force a teammate: `fnv_console line="<npc>.SetPlayerTeammate 1"` (e.g. `GSSunnySmilesREF`).
 2. `fnv_actor_ai action=barks` -> `teammates` lists her and `teammateCount` 1. Pass settles +0x5FC / +0xD68.
 3. Get her hurt (`<npc>.damageav health 60`) -> `queue` gains a `minor health warning` / `major health warning`
    entry within a few seconds (or empties after she spoke). Pass settles the queue address and entry layout.
-4. Trigger (probable function, guarded): `fnv_actor_ai action=barks bark=out_of_ammo ref=GSSunnySmilesREF
-   allow_unproven=true` -> `triggered`, and she says an out-of-ammo line (or nothing if she has none). A
-   `CALL_FAULTED` means the entry shape is wrong: record it; the game must keep running. Without allow_unproven the
-   call is refused with NOT_PROVEN.
+4. No trigger: the reply has `trigger: null` and a `triggerReason`. Pass: nothing is called (follow-up: a test
+   trigger needs an engine-allocated entry with a safe lifetime).
 5. `SetPlayerTeammate 0` afterwards.
 
 ## R32 `fnv_combat threat`
