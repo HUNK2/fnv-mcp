@@ -795,6 +795,8 @@ class HandsTools:
     # ================================================================ fnv_ui_do
     def _menu_root(self, menu_id):
         raw = self.live.reads([(MENU_ARRAY + 4, 8)])[0]
+        if raw is None:
+            return 0
         data, _, size = struct.unpack('<IHH', raw)
         idx = menu_id - 0x3E9
         return self.live.u32s([data + 4 * idx])[0] if data and 0 <= idx < size else 0

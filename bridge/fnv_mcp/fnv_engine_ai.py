@@ -732,6 +732,10 @@ class EngineAITools:
             end = {'x': v[0], 'y': v[1], 'z': v[2] + 60}
         if not start or not end:
             raise ValueError('give start and end positions {x, y, z} or from_ref and to_ref')
+        for label, point in (('start', start), ('end', end)):
+            missing = [axis for axis in 'xyz' if not isinstance(point, dict) or point.get(axis) is None]
+            if missing:
+                raise ValueError('%s needs all of x, y and z (missing %s)' % (label, ', '.join(missing)))
         out = {'start': start, 'end': end, 'layer': layer}
         base = self.agent._buffer() + 0x400
         pick = (base + 15) & ~15

@@ -871,7 +871,7 @@ class WorldTools:
                 part_raw = self.live.reads([(part, 0x68)])[0] if part else None
                 row = {'limb': LIMBS[l['idx']] if 0 <= l['idx'] < len(LIMBS) else ('whole body' if l['idx'] == -1 else l['idx']),
                        'index': l['idx'], 'visibleFraction': _r(l['visible']), 'baseChance': _r(base_chance, 4),
-                       'afterPerks': _r(final, 4), 'shownPercent': min(int(_f32(_f32(final) * 100.0)), 95),
+                       'afterPerks': _r(final, 4), 'shownPercent': min(int(_f32(_f32(final) * 100.0)), 95) if math.isfinite(final) else None,
                        'limbToHitPercent': part_raw[0x64] if part_raw else None,
                        'limbDamageMult': _r(struct.unpack_from('<f', part_raw, 0x5C)[0], 3) if part_raw else None}
                 if l.get('assumedVisible'):

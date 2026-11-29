@@ -153,7 +153,7 @@ def decode_word(kind, words, i):
 
 
 def _plausible_pointer(value):
-    return 0x00010000 <= value < 0x7FFF0000 and value & 3 == 0
+    return 0x00010000 <= value < 0xFFFF0000 and value & 3 == 0
 
 
 # ====================================================================================== the tools
@@ -946,7 +946,8 @@ class AgentTools:
                 if not array or not 0 < tabs <= 4:
                     continue
                 for tab in range(tabs):
-                    who = (tab_subjects[tab] if tab_subjects and tab < len(tab_subjects) else None)
+                    # tab_subjects lists the tabs after tab 0, so tab N reads tab_subjects[N - 1]
+                    who = (tab_subjects[tab - 1] if tab and tab_subjects and tab <= len(tab_subjects) else None)
                     who_ptr = subject if tab == 0 else (self.live.resolve(who)['ptr'] if who else 0)
                     lists.append(('entry %d (entry point %d) tab %d' % (k, point, tab), array + 8 * tab, who_ptr, 0,
                                   {'entry': k, 'entryPoint': point, 'function': function, 'tab': tab,
@@ -1372,6 +1373,12 @@ class AgentTools:
             if isinstance(target, str) and not target.isdigit():
                 wanted = target
                 target = next((i for i, n in MENU_NAMES.items() if n.lower() == target.lower().replace(' ', '')), None)
+                if target is None:      # the short names the tool documents ("inventory")
+                    from .fnv_hands import menu_id_of
+                    try:
+                        target = menu_id_of(wanted)
+                    except ValueError:
+                        target = None
                 if target is None:
                     # bug hunt 2026-11-18: an unknown name answered "No menu is open" (and changed nothing)
                     raise LiveError('NO_SUCH_MENU', 'No menu called %r. Known: %s' % (wanted, ', '.join(

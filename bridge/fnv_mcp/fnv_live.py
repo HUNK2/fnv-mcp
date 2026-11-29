@@ -1259,14 +1259,20 @@ class LiveService:
                 and span in (1, 2, 4):
             kind = {1: 'u8', 2: 'u16', 4: 'u32'}[span]   # enum or typedef: an integer of the field's size
         out = {'address': '0x%08X' % address, 'type': kind, 'declaredType': ftype, 'path': steps}
-        if kind in SIMPLE_TYPES or (kind and kind.endswith('*')):
+        if kind == 'char*':
+            # a C string pointer: follow it and read the text (not an object, so no RTTI lookup)
+            pointer = self.u32s([address])[0]
+            out.update(pointer='0x%08X' % pointer, value=None)
+            if pointer:
+                out['value'] = self.link.one('rs', word(pointer), '1000').get('text')
+        elif kind in SIMPLE_TYPES or (kind and kind.endswith('*')):
             fmt, size = SIMPLE_TYPES.get(kind, ('<I', 4))
             raw = self.link.read(address, size)
             value = struct.unpack(fmt, raw)[0]
             out.update(value=('0x%08X' % value) if kind.endswith('*') or kind == 'ptr' else value, hex=raw.hex())
             if kind.endswith('*') and value:
                 out['pointee'] = self.rtti([value])[value]
-        elif kind in ('cstr', 'char*'):
+        elif kind == 'cstr':
             text = self.link.one('rs', word(address), '1000')
             out.update(value=text.get('text'))
         else:
@@ -1519,6 +1525,8 @@ class LiveService:
             old = fnv_link.value_of(self.link.eval('GetStage %s' % q['expr']))
             line, undo = 'SetStage %s %d' % (q['formId'], int(value)), None
         elif kind in ('objective_completed', 'objective_displayed'):
+            if index is None:
+                raise ValueError('%s needs index: the objective number' % kind)
             q = self.resolve(target)
             fn = 'Completed' if kind == 'objective_completed' else 'Displayed'
             old = fnv_link.value_of(self.link.eval('GetObjective%s %s %d' % (fn, q['expr'], int(index))))
@@ -1591,6 +1599,14 @@ class LiveService:
             if not target:
                 raise ValueError('%s needs a target' % action)
             t = target if EDITOR_ID.fullmatch(target) and not FORM_ID.match(target) else self.resolve(target)['formId']
+            if t == target and target.lower() not in ('player', 'playerref', 'crosshair'):
+                # the running game keeps few EditorIDs (see substitute_editor_ids): send the runtime form id
+                try:
+                    found = self.editor_id(target)
+                except Exception:  # noqa: BLE001 - no index: keep the name as given
+                    found = None
+                if found and found.get('formId') and found.get('type') not in self.RUNTIME_NAMED:
+                    t = found['formId']
             command = self.TARGET_ACTIONS[action] % t
             count = 1
             if action in ('add_item', 'remove_item') and value is not None:
