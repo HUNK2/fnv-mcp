@@ -71,6 +71,30 @@ class Tests(unittest.TestCase):
         self.assertEqual(t.placed, {})
         self.assertEqual(t._trampolines, {})
 
+    def test_failed_swap_frees_the_placed_block(self):
+        link = FakeLink()
+        class T(CodeTools):
+            work = Path('nonexistent-dir-r3')
+        t = T(SimpleNamespace(link=link))
+        t.live.ready = lambda: None
+        t.live.changing = lambda *_: None
+        t._target = lambda f: (0x401000, None, {'size': 40})
+        t._linked = lambda a: {'size': 4, 'code': '90909090', 'relocs': []}
+        t._meta = lambda a: {}
+        t._swaps_game = False
+        t._game_id = lambda: None
+        calls = link.calls
+
+        def one(*args, **kw):
+            calls.append(args)
+            if args[:2] == ('code', 'alloc'):
+                return {'ok': True, 'address': '0x20000000'}
+            return {'ok': args[:2] != ('code', 'patch') or args[2] != '401000'}
+        link.one = one
+        with self.assertRaises(ConvError):
+            t.swap('f')
+        self.assertIn(('code', 'free', '20000000'), calls)
+
     def test_module_key_without_dash(self):
         self.assertEqual(fnv_native._mod_key('foo.dll'), 'foo')
         self.assertEqual(fnv_native._mod_key('foo'), 'foo')

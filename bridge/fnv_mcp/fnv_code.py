@@ -443,6 +443,16 @@ class CodeTools:
         link = self._linked(address)
         self.live.changing('code swap')
         base = self.placed.pop(address, None) or self._place(address, link)
+        try:
+            return self._swap_block(function, address, spec, link, base)
+        except Exception:
+            try:        # nothing redirects to the block (a failed redirect puts its own patches back): give it back
+                self.live.link.one('code', 'free', word(base))
+            except Exception:  # noqa: BLE001 - the original error is what the caller needs
+                pass
+            raise
+
+    def _swap_block(self, function, address, spec, link, base):
         meta = self._meta(address)
         if int(spec['size']) < 5:
             sites = self._redirect_sites(address, base)
