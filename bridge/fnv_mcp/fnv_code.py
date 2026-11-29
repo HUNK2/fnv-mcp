@@ -395,7 +395,7 @@ class CodeTools:
         if cached:
             return cached
         raw = self.live.reads([(target, 24)])[0]
-        if address_swapped := self.swaps.get(target):
+        if (address_swapped := self.swaps.get(target)) and address_swapped.get('old'):
             raw = bytes.fromhex(address_swapped['old']) + raw[5:]
         stolen, relocs = decode_prologue(raw)
         out = self.live.link.one('code', 'alloc', word(stolen + 16))
@@ -647,12 +647,22 @@ class CodeTools:
             seen.add(key)
             typed = [{'type': 'int', 'value': a} for a in args]
             new = self.live.engine_call('0x%08X' % base, this, typed, returns, conv, True)
-            old_value = r[8] if returns != 'float' else None
+            fp = returns in ('float', 'double')
+            old_value = r[8] if not fp else None
             new_value = new.get('result')
-            if returns == 'float':
+            if fp:
                 old = self.live.engine_call('0x%08X' % address, this, typed, returns, conv, True)
                 old_value = old.get('result')
-            match = old_value == new_value if returns == 'float' else (int(new_value or 0) & 0xFFFFFFFF) == old_value
+            if fp:
+                match = old_value == new_value
+            else:       # compare the raw eax (the result may be a '0x..' string or a bool); a bool is one byte
+                mask = 0xFF if returns == 'bool' else 0xFFFFFFFF
+                if new.get('eax') is not None:
+                    raw = int(new['eax'], 16)      # the companion's eax is hex text
+                else:
+                    raw = new_value
+                    raw = int(raw, 0) if isinstance(raw, str) else int(raw or 0)
+                match = (raw & mask) == (old_value & mask)
             same += bool(match)
             if not match:
                 rows.append({'args': ['0x%08X' % a for a in args], 'this': this,
@@ -689,7 +699,7 @@ class CodeTools:
                             % (function, int(spec['size'])))
         link = self._linked(address)
         original = self.live.reads([(address, int(spec['size']))])[0]
-        if address in self.swaps and original is not None:
+        if self.swaps.get(address, {}).get('old') and original is not None:
             original = bytes.fromhex(self.swaps[address]['old']) + original[5:]
         patch = {'target': '0x%08X' % address, 'function': function, 'gameBuild': '1.4.0.525',
                  'expectedSha256': hashlib.sha256(original or b'').hexdigest(), 'expectedSize': int(spec['size']),

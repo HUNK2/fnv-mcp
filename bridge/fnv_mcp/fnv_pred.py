@@ -29,6 +29,8 @@ from .fnv_state import GameIdentity, StateError, read_json, update_json
 
 MAX_OPS = 64
 MAX_DEPTH = 16
+MAX_BYTES = 1024        # PRED_BYTES of w1_pred.c: the companion refuses a longer program (too_long)
+MAX_OFFSETS = 255      # a load op keeps its offset count in one byte
 TYPES = {'u8': 0, 'i8': 1, 'u16': 2, 'i16': 3, 'u32': 4, 'i32': 5, 'f32': 6}
 REGISTERS = {'eax': 0, 'ecx': 1, 'edx': 2, 'ebx': 3, 'esp': 4, 'ebp': 5, 'esi': 6, 'edi': 7}
 COMPARE = {'==': 0x20, '!=': 0x21, '<': 0x22, '<=': 0x23, '>': 0x24, '>=': 0x25}
@@ -113,6 +115,10 @@ class _Code:
         self._push(b'\x02' + struct.pack('<f', value))
 
     def load(self, base, value, offsets, kind):
+        if len(offsets) > MAX_OFFSETS:
+            raise ConvError('PREDICATE_TOO_LONG', 'A memory read follows %d offsets; the limit is %d. Next: split it '
+                            'into shorter reads.' % (len(offsets), MAX_OFFSETS), {'offsets': len(offsets),
+                                                                                  'limit': MAX_OFFSETS})
         if base == 0:
             size = 4 if len(offsets) > 1 else {'u8': 1, 'i8': 1, 'u16': 2, 'i16': 2}.get(kind, 4)   # a pointer first
             self.reads.append(((value + offsets[0]) & 0xFFFFFFFF, size))
@@ -368,6 +374,10 @@ def compile_predicate(text):
     if code.ops > MAX_OPS:
         raise ConvError('PREDICATE_TOO_LONG', 'The predicate needs %d ops; the limit is %d. Next: split it into two '
                         'predicates or drop terms.' % (code.ops, MAX_OPS), {'ops': code.ops, 'limit': MAX_OPS})
+    if len(code.data) > MAX_BYTES:
+        raise ConvError('PREDICATE_TOO_LONG', 'The predicate compiles to %d bytes; the limit is %d. Next: split it '
+                        'into two predicates or drop terms.' % (len(code.data), MAX_BYTES),
+                        {'bytes': len(code.data), 'limit': MAX_BYTES})
     if code.max_depth > MAX_DEPTH:
         raise ConvError('PREDICATE_TOO_DEEP', 'The predicate needs a stack of %d; the limit is %d. Next: use fewer '
                         'nested parentheses.' % (code.max_depth, MAX_DEPTH),

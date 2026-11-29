@@ -454,11 +454,13 @@ class ControlTools:
                 {'expected': len(params), 'given': given, 'signature': fn.get('signature')})
         typed = []
         layout = layout_args(sig)[0] if sig else []
+        # outside thiscall `this` is the first parameter in the signature, so the arguments start one place later
+        shift = 1 if this is not None and (sig or {}).get('convention') != 'thiscall' else 0
         for i, a in enumerate(args or []):
             if isinstance(a, dict):
                 typed.append(a)
                 continue
-            kind = layout[i]['kind'] if i < len(layout) else 'int'
+            kind = layout[i + shift]['kind'] if i + shift < len(layout) else 'int'
             typed.append({'type': {'float': 'float', 'double': 'double', 'bool': 'bool', 'pointer':
                                    'ref' if isinstance(a, str) and not a.lower().startswith('0x') else 'ptr'}.get(kind, 'int'),
                           'value': a})
@@ -498,6 +500,7 @@ class ControlTools:
         live = self.live
         conv = (sig or {}).get('convention') or ('thiscall' if this is not None else 'cdecl')
         words = []
+        fp_words = set()        # indices of the float and double words (never passed in a __fastcall register)
         for a in typed:
             kind, value = a.get('type', 'int'), a.get('value')
             if kind in ('int', 'uint', 'bool'):
@@ -507,8 +510,10 @@ class ControlTools:
             elif kind in ('ref', 'form'):
                 words.append(live.resolve(str(value))['ptr'])
             elif kind == 'float':
+                fp_words.add(len(words))
                 words.append(struct.unpack('<I', struct.pack('<f', float(value)))[0])
             elif kind == 'double':
+                fp_words.update((len(words), len(words) + 1))
                 words += list(struct.unpack('<II', struct.pack('<d', float(value))))
             else:
                 raise ValueError('Argument type %r: int, bool, ptr, ref, form, float or double' % kind)
@@ -521,9 +526,16 @@ class ControlTools:
                 raise ValueError('%s is a method: give this (a ref, form or 0x pointer)' % record.get('name'))
             ecx = this_ptr
         elif conv == 'fastcall':
-            regs = ([this_ptr] if this is not None else []) + words
+            # MSVC __fastcall: only the first two integral/pointer arguments (after `this`) go in ecx and edx;
+            # float and double words always stay on the stack
+            regs, stack = ([this_ptr] if this is not None else []), []
+            for i, w in enumerate(words):
+                if i not in fp_words and len(regs) < 2:
+                    regs.append(w)
+                else:
+                    stack.append(w)
             ecx, edx = (regs + [0, 0])[:2]
-            words = regs[2:]
+            words = stack
         elif this is not None:
             words = [this_ptr] + words
         # Always the companion's guarded call (ig/fg/vg, w1_guard.c): a bad `this` or pointer argument faults back

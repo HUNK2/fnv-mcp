@@ -172,7 +172,7 @@ class ScriptDebugger:
         self.live = live
         self.data = data
         self._sources = {}
-        self._types = {}                # variable id -> float | integer, filled by _names
+        self._types = {}                # (script, variable id) -> float | integer, filled by _names
         self.eval = eval_hook or EvalHook(live)
         self.dbg = dbg or Debugger(live, sleep=sleep, clock=clock)
         self.lock = getattr(self.dbg, 'lock', None) or threading.RLock()   # one lock for every tool that
@@ -278,9 +278,12 @@ class ScriptDebugger:
             self.breaks[record['number']] = record
             try:
                 self._arm()
-            except ConvError:
+            except Exception:      # noqa: BLE001 - ConvError, LinkError or a predicate that does not compile
                 del self.breaks[record['number']]
-                self._arm()
+                try:
+                    self._arm()
+                except Exception:  # noqa: BLE001 - the original failure is the one to report
+                    pass
                 raise
             self.next_number += 1
             self._persist()
@@ -540,7 +543,7 @@ class ScriptDebugger:
         for item, record in self._var_items(st['runner']):
             uid = record['id']
             out.append({'name': names.get(uid), 'id': uid, 'value': record['value'],
-                        'type': self._types.get(uid)})
+                        'type': self._types.get((st['script'], uid))})
         return verdict('%d script variables.' % len(out), 'Names come from the script; a None name is a variable the '
                        'script does not name.', variables=out, total=len(out))
 
@@ -580,7 +583,7 @@ class ScriptDebugger:
             ptr, length = _u32(raw, NAME_PTR), struct.unpack_from('<H', raw, NAME_LEN)[0]
             text = self.live.reads([(ptr, length)])[0] if ptr and length else None
             names[_u32(raw, 0)] = text.decode('latin-1') if text else None
-            self._types[_u32(raw, 0)] = {0: 'float', 1: 'integer'}.get(raw[INFO_TYPE], 'type %d' % raw[INFO_TYPE])
+            self._types[(script, _u32(raw, 0))] = {0: 'float', 1: 'integer'}.get(raw[INFO_TYPE], 'type %d' % raw[INFO_TYPE])
         return names
 
     def set_(self, name, value):
@@ -750,6 +753,12 @@ class ScriptDebugger:
             raise ConvError('MEMORY_UNWRITABLE', 'Cannot write the process-scripts byte (%s).' % result.get('error'), result)
 
 
+def _ring_since(since):
+    """The ring cursor from a schema-valid `since` (an int, or the words 'start' / 'last'): the words read from the
+    oldest record the ring still holds."""
+    return since if isinstance(since, int) and not isinstance(since, bool) else 0
+
+
 class ScriptLog:
     """fnv_script_log: commands from the statement ring, history of a reference, block events, raise and errors."""
 
@@ -766,11 +775,11 @@ class ScriptLog:
         mode = args.get('mode') or 'read'
         table = {
             'commands': lambda: self.commands(mode, args.get('script'), args.get('ref'), args.get('opcode'),
-                                              args.get('since') or 0, args.get('limit') or 200),
-            'history': lambda: self.history(args.get('ref'), args.get('since') or 0, args.get('limit') or 200),
-            'events': lambda: self.events(mode, args.get('since') or 0, args.get('limit') or 200),
+                                              _ring_since(args.get('since')), args.get('limit') or 200),
+            'history': lambda: self.history(args.get('ref'), _ring_since(args.get('since')), args.get('limit') or 200),
+            'events': lambda: self.events(mode, _ring_since(args.get('since')), args.get('limit') or 200),
             'raise': lambda: self.raise_(args.get('ref'), args.get('flag')),
-            'errors': lambda: self.errors(args.get('since') or 'last'),
+            'errors': lambda: self.errors('last' if args.get('since') is None else args.get('since')),
         }
         self.live.ready()
         return _dispatch(action, table)
@@ -791,8 +800,9 @@ class ScriptLog:
                 continue
             if ref_ptr is not None and r[14] != ref_ptr:
                 continue
-            name = names.get(r[13]) or '0x%04X' % r[13]
-            rows.append({'seq': r[0], 'frame': r[22], 'thread': r[2], 'script': _hx(r[12]), 'opcode': r[13],
+            opcode = r[13] & 0xFFFF       # the hook argument is a 32-bit stack word; the opcode is its low 16 bits
+            name = names.get(opcode) or '0x%04X' % opcode
+            rows.append({'seq': r[0], 'frame': r[22], 'thread': r[2], 'script': _hx(r[12]), 'opcode': opcode,
                          'command': name, 'reference': _hx(r[14]) if r[14] else None, 'offset': r[16], 'line': r[18]})
         return rows
 
@@ -811,7 +821,8 @@ class ScriptLog:
             return verdict('The statement log is off.', None, armed=False)
         if mode != 'read':
             raise ConvError('BAD_ARGUMENTS', 'mode must be start, read or stop.')
-        seq, recs, lost = self._ring(since, limit)
+        filtered = bool(script or ref or opcode is not None)
+        seq, recs, lost = self._ring(since, RING * 20 if filtered else limit)   # filter first, then cut to limit
         script_ptr = self.dbg_pointer(script) if script else None
         ref_ptr = self.live.resolve(ref)['ptr'] if ref else None
         ref_ptr = _int(ref_ptr) if ref_ptr is not None else None
@@ -819,6 +830,8 @@ class ScriptLog:
         rows = self._rows(recs, script_ptr, ref_ptr, names)
         if opcode is not None:
             rows = [x for x in rows if x['opcode'] == int(opcode)]
+        if filtered and len(rows) > limit:
+            seq = rows[limit - 1]['seq']        # the cursor stops at the last row shown, so the rest is not skipped
         return verdict('%d statements.' % len(rows), 'The ring keeps the last records only; read more often for a long run. '
                        'Dropped: %d.' % lost, rows=rows[:limit], next=seq, dropped=lost, total=len(rows))
 
@@ -826,9 +839,11 @@ class ScriptLog:
         if not ref:
             raise ConvError('BAD_ARGUMENTS', 'A reference is needed.')
         ptr = _int(self.live.resolve(ref)['ptr'])
-        seq, recs, lost = self._ring(since, limit)
+        seq, recs, lost = self._ring(since, RING * 20)      # filter first, then cut to limit
         names = self._command_names()
         rows = [x for x in self._rows(recs, None, ptr, names) if (x['command'] or '').lower() in MUTATING]
+        if len(rows) > limit:
+            seq = rows[limit - 1]['seq']
         return verdict('%d changes to %s.' % (len(rows), ref), 'Only commands that change the world are listed; this uses '
                        'the statement ring, so a reference nobody ran a script on shows nothing.',
                        rows=rows[:limit], next=seq, dropped=lost)
@@ -891,7 +906,7 @@ class ScriptLog:
                        'next run.', flag=flag, reference=_hx(ptr), result=result)
 
     def errors(self, since):
-        return self.live.script_errors('start' if since == 'start' else 'last')
+        return self.live.script_errors('start' if since in ('start', 0) else 'last')
 
     def dbg_pointer(self, spec):
         return _int(self.live.deep.script_form(spec)[0])
@@ -987,8 +1002,9 @@ def eval_var_when(tree, values):
         if isinstance(node, ast.BinOp):
             return _BIN[type(node.op)](ev(node.left), ev(node.right))
         if isinstance(node, ast.BoolOp):
-            vals = [ev(v) for v in node.values]
-            return all(vals) if isinstance(node.op, ast.And) else any(vals)
+            if isinstance(node.op, ast.And):      # short-circuit, as Python does: x == 0 or y / x > 1
+                return all(ev(v) for v in node.values)
+            return any(ev(v) for v in node.values)
         if isinstance(node, ast.Compare):
             left = ev(node.left)
             for op, right in zip(node.ops, node.comparators):

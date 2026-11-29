@@ -1370,6 +1370,7 @@ class LiveService:
         conv = convention or next((c for c in ('thiscall', 'fastcall', 'stdcall', 'cdecl') if '__' + c in signature), None) \
             or ('thiscall' if '::' in (record.get('name') or '') and this is not None else 'cdecl')
         words = []
+        fp_words = set()        # indices of the float and double words (never passed in a __fastcall register)
         this_ptr = 0
         if this is not None:
             this_ptr = int(this, 16) if isinstance(this, str) and this.lower().startswith('0x') else self.resolve(str(this))['ptr']
@@ -1384,9 +1385,11 @@ class LiveService:
             elif kind in ('ref', 'form'):
                 words.append(self.resolve(str(value))['ptr'])
             elif kind == 'float':
+                fp_words.add(len(words))
                 words.append(struct.unpack('<I', struct.pack('<f', float(value)))[0])
             elif kind == 'double':
                 lo, hi = struct.unpack('<II', struct.pack('<d', float(value)))
+                fp_words.update((len(words), len(words) + 1))
                 words += [lo, hi]
             elif kind == 'string':
                 words.append(self._game_string(str(value)))
@@ -1396,9 +1399,16 @@ class LiveService:
         if conv == 'thiscall':
             ecx = this_ptr
         elif conv == 'fastcall':
-            regs = ([this_ptr] if this is not None else []) + words
+            # MSVC __fastcall: only the first two integral/pointer arguments (after `this`) go in ecx and edx;
+            # float and double words always stay on the stack
+            regs, stack = ([this_ptr] if this is not None else []), []
+            for i, w in enumerate(words):
+                if i not in fp_words and len(regs) < 2:
+                    regs.append(w)
+                else:
+                    stack.append(w)
             ecx, edx = (regs + [0, 0])[:2]
-            words = regs[2:]
+            words = stack
         elif this is not None:
             words = [this_ptr] + words
         self.changing('engine call %s' % (record.get('name') or function))
