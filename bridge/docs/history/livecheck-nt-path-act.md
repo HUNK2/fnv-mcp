@@ -132,3 +132,22 @@ Pass:
 
 Settles: `PathBuilder::BuildDetailedPath` timing on the pathing task thread (whether `ms` is per build, and the
 `thread` column).
+
+## Result (live check 2026-11-30, agent 5 of 7)
+
+Run in GSProspectorSaloonInterior and the Goodsprings exterior (MO2 Dev profile). No crash.
+
+- goto: FIXED. The engine call works (both overloads; interior world 0, exterior WastelandNV). Packages often take
+  the goal back: a sandboxing settler dropped it within 0.4 s, every time, and setting it again did not hold it.
+  goto now watches (1 s, or `seconds`) and says `arrived`, `takenBack` (with the package) or "still walking"; a goal
+  far overhead ends with "stopped ... under the goal". A disabled NPC (no process) faulted the ref overload
+  (guarded): goto refuses `NO_PROCESS` first.
+- record, record_start/read/stop: FIXED. BuildDetailedPath has no Actor* argument (ecx is the PathBuilder, both stack
+  args 0, task threads): a build's actor is the goal set just before it. HandlePathResult was called every frame
+  with code 0 and never gave a code: it is no longer hooked (no failure codes). No `fnvmcp_path_*` hook is left
+  after record_stop or a one-shot record. 6000 goals in 3 s gave `lost` 3816 and the lower-bound reason.
+- route: FIXED. Saloon to store and same room pass. With the store navmesh disabled the "Door %s (0x%08x) to Goal"
+  line came with stack garbage as its arguments; no crash (skip hook). That line is now printed with `?`, and
+  `found` is false when a segment breaks. Two locked saloon doors, or a DLC ref, give "No Path found.".
+- compare: PASS (with the take-back check added). After a goto, the expected path was the new goal's.
+- queue: PASS (interior, exterior, and the 6000-goal stress: builds 0.03 to 2.2 ms each).

@@ -704,27 +704,63 @@ FACTS.update(PATHING_FACTS)
 # queue rely on. proof: fnvsym proofs/verified.csv status at the address ('decomp-name-only' = not in the CSV).
 # live: 'pending' until the live check (docs/history/livecheck-nt-path-act.md) runs it in game.
 PATH_ACT_FACTS = {
-    'Actor::SetPathfindingGoal(pos)': {'address': 0x008B3690, 'proof': 'proven', 'live': 'pending', 'use': 'goto call',
-                                       'evidence': 'thiscall (const NiPoint3*, cell, world, float radius, avoid), ret 0x14; '
-                                                   'forwards to mover+0x190 0x009DBA50 and returns its al (disasm)'},
-    'Actor::SetPathfindingGoal(ref)': {'address': 0x008B36F0, 'proof': 'proven', 'live': 'pending', 'use': 'goto call',
-                                       'evidence': 'thiscall (TESObjectREFR*, float radius, avoid), ret 0xC; forwards to '
-                                                   '0x009DBB10, which takes the ref cell/world and calls 0x009DBA50'},
-    'ActorMover::SetGoal': {'address': 0x009DBA50, 'proof': 'proven', 'live': 'pending', 'use': 'record hook',
-                            'evidence': 'thiscall (pos*, cell, world, float radius, avoid); returns bool (request queued)'},
-    'ActorMover::SetGoalAndAngle': {'address': 0x009DBB60, 'proof': 'proven', 'live': 'pending', 'use': 'record hook',
+    'Actor::SetPathfindingGoal(pos)': {'address': 0x008B3690, 'proof': 'proven',
+                                       'live': 'checked 2026-11-30: al 1 = accepted; the request destination equalled '
+                                               'the goal and Sunny walked 700 units to it (interior world 0, exterior '
+                                               'WastelandNV); a disabled NPC (no process) returned 0',
+                                       'use': 'goto call',
+                                       'evidence': 'thiscall (const NiPoint3*, cell, world, float radius, avoid), '
+                                                   'ret 0x14; forwards to mover+0x190 0x009DBA50 and returns its al '
+                                                   '(disasm)'},
+    'Actor::SetPathfindingGoal(ref)': {'address': 0x008B36F0, 'proof': 'proven',
+                                       'live': 'checked 2026-11-30: to=player gave a request to the player position; '
+                                               'on a disabled NPC with no process it faulted on a null read (guarded), '
+                                               'so goto now refuses NO_PROCESS first',
+                                       'use': 'goto call',
+                                       'evidence': 'thiscall (TESObjectREFR*, float radius, avoid), ret 0xC; '
+                                                   'forwards to 0x009DBB10, which takes the ref cell/world and calls '
+                                                   '0x009DBA50'},
+    'ActorMover::SetGoal': {'address': 0x009DBA50, 'proof': 'proven',
+                            'live': 'checked 2026-11-30: ecx mover (+0x28 named the actor), arg 0 snapshot = the goal, '
+                                    'cell and world args, radius arg 3 (0 and 256 seen), al accepted; main thread',
+                            'use': 'record hook',
+                            'evidence': 'thiscall (pos*, cell, world, float radius, avoid); returns bool (request '
+                                        'queued)'},
+    'ActorMover::SetGoalAndAngle': {'address': 0x009DBB60, 'proof': 'proven',
+                                    'live': 'checked 2026-11-30: package goals of Hollis Webb came through it '
+                                            '(goal_angle rows with a plausible goal)',
+                                    'use': 'record hook',
                                     'evidence': 'thiscall (pos*, cell, world, float angle, float radius, avoid)'},
-    'PathBuilder::BuildDetailedPath': {'address': 0x006CA0E0, 'proof': 'proven', 'live': 'pending',
+    'PathBuilder::BuildDetailedPath': {'address': 0x006CA0E0, 'proof': 'proven',
+                                       'live': 'checked 2026-11-30, layout corrected: ecx is the PathBuilder (+4 its '
+                                               'PathingSolution); both stack args were 0 on every call (callers '
+                                               'push 0 and their own arg), so there is no Actor* argument; it runs '
+                                               'on the pathing task threads (several thread ids, never the main '
+                                               'thread), each record times one build (0.03 to 2.2 ms); the actor is '
+                                               'the goal set just before it (within 0.2 ms)',
                                        'use': 'record/queue hook',
-                                       'evidence': 'thiscall (Actor*, unsigned segment), ret 8, returns bool; may run on '
-                                                   'the pathing task thread (guess)'},
-    'Pathing::BuildPath': {'address': 0x006D0900, 'proof': 'decomp-name-only', 'live': 'pending',
+                                       'evidence': 'thiscall (this PathBuilder, arg0, arg1), ret 8, returns bool '
+                                                   '(disasm: [ecx+4] cleared by 0x6C93A0, arg1 to '
+                                                   'FindLoadedNodeIndices, arg0 to 0x6CA850)'},
+    'Pathing::BuildPath': {'address': 0x006D0900, 'proof': 'decomp-name-only',
+                           'live': 'checked 2026-11-30 (observed only): one call per build; snapshot origin = the '
+                                   'actor position, destination = the goal; vtable 0x0106D030 (location request)',
                            'use': 'record hook, allow_unproven only',
-                           'evidence': 'pathfind.cpp: cdecl (PathingRequest*, PathingSolution*), dispatch on request type'},
-    'ActorMover::HandlePathResult': {'address': 0x009DC5E0, 'proof': 'decomp-name-only', 'live': 'pending',
-                                     'use': 'record hook, allow_unproven only',
+                           'evidence': 'pathfind.cpp: cdecl (PathingRequest*, PathingSolution*), dispatch on request '
+                                       'type'},
+    'ActorMover::HandlePathResult': {'address': 0x009DC5E0, 'proof': 'decomp-name-only',
+                                     'live': 'failed 2026-11-30: called every frame per moving actor with arg 0 = 0; '
+                                             'no code 1 to 6 came in 12 builds (3 failed), so it gives no failure '
+                                             'codes. No longer hooked',
+                                     'use': 'none (was a record hook, allow_unproven only)',
                                      'evidence': 'actormover.cpp: thiscall (int code): 1-4 fail, 5-6 success'},
-    'Cmd_CalcLowPathToPoint_Execute': {'address': 0x005C25F0, 'proof': 'proven', 'live': 'pending',
+    'Cmd_CalcLowPathToPoint_Execute': {'address': 0x005C25F0, 'proof': 'proven',
+                                       'live': 'checked 2026-11-30: saloon to the general store (2 doors, 3 segments), '
+                                               'same room (1 segment), DLC refs and two locked saloon doors ("No Path '
+                                               'found."), and the store navmesh disabled: the "Door %s (0x%08x) to '
+                                               'Goal" line came with stack garbage (a 0x8A byte, 0x44) as its '
+                                               'arguments, no crash with the skip hook; locks are not ignored with '
+                                               '0 0 0',
                                        'use': 'route (console CalcLowPathToPoint 0 0 0 on the goal ref)',
                                        'evidence': 'command record 0x0118EF48: 3 integer params (ignore locks, allow '
                                                    'disabled doors, ignore min use); prints through PrintToConsole '
@@ -733,26 +769,38 @@ PATH_ACT_FACTS = {
                                                    'has no arguments: formatted by the game it reads a stack word as '
                                                    'char* and can fault (review I1), so route never lets the game '
                                                    'format: see PrintToConsole (route skip hook)'},
-    'PrintToConsole (route skip hook)': {'address': 0x00703C00, 'proof': 'proven', 'live': 'pending',
+    'PrintToConsole (route skip hook)': {'address': 0x00703C00, 'proof': 'proven',
+                                         'live': 'checked 2026-11-30: every line of the command came through the hook '
+                                                 'with its return address inside the command body; skipped (console '
+                                                 'still worked after, hook gone); the argumentless line is printed '
+                                                 'with ? for its arguments',
                                          'use': 'route: hooked with action skip while the command runs; format '
                                                 'pointer and 7 argument words recorded, 24 bytes of arg 3 snapshot '
                                                 '(the door flags stack buffer); formatted in the bridge',
                                          'evidence': 'cdecl varargs (caller pops: skip pops 0); callers kept by '
                                                      'return address inside 0x005C25F0..0x005C341F (the command '
                                                      'body, its ret at 0x005C341F, disasm)'},
-    'BuildPathWithDoors': {'address': 0x006D4F70, 'proof': 'decomp-name-only', 'live': 'pending',
+    'BuildPathWithDoors': {'address': 0x006D4F70, 'proof': 'decomp-name-only',
+                           'live': 'seen 2026-11-30 only through the route command (never called by the tool)',
                            'use': 'called by the route command only, never by the tool'},
     'Actor.mover': {'offset': 0x190, 'proof': 'decomp', 'live': 'checked (fnv_pathing actor)'},
-    'ActorMover.actor': {'offset': 0x28, 'proof': 'decomp', 'live': 'pending',
+    'ActorMover.actor': {'offset': 0x28, 'proof': 'decomp',
+                         'live': 'checked 2026-11-30: [mover+0x28] named the goto actor in every goal row',
                          'evidence': '0x009DBA50 pushes [mover+0x28] as SetupPathingRequest actor (disasm)'},
     'TESObjectREFR.position': {'offset': 0x30, 'proof': 'decomp', 'live': 'checked (fnv_place)'},
-    'TESObjectREFR.parentCell': {'offset': 0x40, 'proof': 'decomp', 'live': 'pending',
+    'TESObjectREFR.parentCell': {'offset': 0x40, 'proof': 'decomp',
+                                 'live': 'checked 2026-11-30: the goal cell arg equalled the cell SetGoal recorded',
                                  'evidence': 'getter 0x008D6F30 reads [this+0x40]'},
-    'TESObjectCELL.interiorFlag': {'offset': 0x24, 'proof': 'decomp', 'live': 'pending',
+    'TESObjectCELL.interiorFlag': {'offset': 0x24, 'proof': 'decomp',
+                                   'live': 'checked 2026-11-30: the saloon gave world 0, Goodsprings outside a world',
                                    'evidence': 'IsInterior 0x00425FD0: byte [this+0x24] & 1'},
-    'TESObjectCELL.worldSpace': {'offset': 0xC0, 'proof': 'decomp', 'live': 'pending',
+    'TESObjectCELL.worldSpace': {'offset': 0xC0, 'proof': 'decomp',
+                                 'live': 'checked 2026-11-30: outside, the request world read back as WastelandNV '
+                                         '000DA726',
                                  'evidence': '0x0054DDD0 reads [this+0xC0] for an exterior cell'},
-    'PathingRequest snapshot': {'offset': 0x10, 'proof': 'decomp', 'live': 'pending',
+    'PathingRequest snapshot': {'offset': 0x10, 'proof': 'decomp',
+                                'live': 'checked 2026-11-30: origin = the actor position, destination = the goal '
+                                        '(BuildPath rows)',
                                 'evidence': 'origin position +0x10, destination position +0x38 (PathingLocation +4 at '
                                             '+0x0C / +0x34, as fnv_pathing actor reads them)'},
 }
