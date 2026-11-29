@@ -375,6 +375,14 @@ class LiveService:
             recovery = recovery_for(code)
         data = getattr(e, 'evidence', None)
         message = str(e)
+        if code in ('ALREADY_HOOKED', 'HOOK_REFUSED') or 'too_many_hooks' in message:
+            try:                               # the event timeline holds the hook or the slots: name the call that frees it
+                from .fnv_determinism import timeline_hint
+                hint = timeline_hint(self, '%s %s' % (message, data))
+            except Exception:  # noqa: BLE001 - a hint never changes the error
+                hint = None
+            if hint:
+                message, recovery = '%s %s' % (message, hint), hint
         if code == 'INTERNAL_ERROR':           # a bug: no Python text to the agent (tool quality part 3)
             from .fnv_conv import internal_error
             message, data = internal_error(e)

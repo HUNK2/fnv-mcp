@@ -6,9 +6,10 @@ settled    a quiescence test polled from the bridge: the IO queue idle and the l
            and no loaded reference gaining 3D across the window (TESObjectREFR::Get3D, vtable slot 116, proven). The
            queued-reference count of the model loader is reported but not waited on (its offset is a guess), and
            Havok islands are not tested (no known offset).
-timeline   an always-on flight recorder: observe-only record hooks on a dozen engine choke points (stage set, quest
-           start/stop/complete/fail, activation, package change, combat start/stop/target, death, cell attach/detach,
-           dialogue). Each hook keeps the companion's 4096-record ring; read decodes them into rows ordered by frame and
+timeline   an always-on flight recorder: observe-only record hooks on engine choke points. On by default (6 hooks,
+           so the companion's 32 slots stay free for other tools): stage set (with its script command), quest start/
+           stop, activation, death, cell attach. Opt-in through timeline_start kinds=[...]: quest complete/fail,
+           package change, combat start/stop/target, cell detach, dialogue, parent cell. Each hook keeps the companion's 4096-record ring; read decodes them into rows ordered by frame and
            time. The script and line are exact for stage changes a script command issued (Cmd_SetStage_Execute's own
            arguments); for the other kinds the calling engine function is named. Off switch: timeline_stop, or
            fnv.timeline = false in the project so fnv_session start does not turn it on.
@@ -323,17 +324,25 @@ class Settled:
         disabled = self.live.link.batch([('eval', hexs('GetDisabled'), word(q)) for q in ptrs])
         from .fnv_link import value_of
         ptrs = [q for q, d in zip(ptrs, disabled) if not value_of(d)]
+        ids = self._ids(ptrs)
         vtables = self.live.u32s(ptrs)
         slots = self.live.u32s([(v or 0) + 4 * GET3D_SLOT for v in vtables])
-        # only a slot that points into the exe's code is called (a reference freed meanwhile has no such vtable)
+        # only a slot that points into the exe's code is called, and guarded ('ig': a fault comes back as an answer,
+        # not a crash): a reference freed between the requests is then 'unknown', not 'no 3D'
         pairs = [(q, fn) for q, fn in zip(ptrs, slots) if fn and EXE_TEXT[0] <= fn < EXE_TEXT[1]]
-        ops = [('call', word(fn), 'i', word(q), '0') for q, fn in pairs]
+        ops = [('call', word(fn), 'ig', word(q), '0') for q, fn in pairs]
         results = self.live.link.batch(ops) if ops else []
+        # re-validated after the calls: the same vtable and form id, else the answer is about another object
+        still = dict(zip(ptrs, zip(self.live.u32s(ptrs), self._ids(ptrs))))
+        before = dict(zip(ptrs, zip(vtables, ids)))
         out = {}
         for (q, fn), r in zip(pairs, results):
-            if fn and r.get('ok'):
+            if r.get('ok') and still.get(q) == before.get(q):
                 out[q] = int(r.get('eax', '0'), 16) != 0
         return out
+
+    def _ids(self, ptrs):
+        return self.live.u32s([q + 0x0C for q in ptrs]) if ptrs else []
 
     def queued_refs(self):
         ml = self.live.u32s([MODEL_LOADER])[0]
@@ -381,7 +390,9 @@ class Settled:
                                met=True, frames=k, rounds=rounds, seconds=round(clock() - started, 2),
                                frame=res.get('frame'), cells=after['cells'],
                                referencesWithout3D=self._no3d(after), queuedReferences=after['queuedReferences'],
-                               notTested=['physics: the Havok island active flag has no known offset'],
+                               notTested=['physics: the Havok island active flag has no known offset'] + (
+                                   ['references: the list around the player could not be read (GetRefs)']
+                                   if after.get('refs3d') is None else []),
                                uses=['IOManager 0x01202D98 +0x18 (live pending)', 'loading flag 0x011DA0C0',
                                      'cell state +0x26 (6 attached)', 'TESObjectREFR::Get3D slot 116 (proven)',
                                      'ModelLoader queued reference count (reported only, live pending)'])
@@ -415,7 +426,7 @@ class Settled:
         if after.get('cellsNotAttached'):
             return {'condition': 'cells not attached yet', 'cells': after['cellsNotAttached'][:20]}
         b, a = before.get('refs3d'), after.get('refs3d')
-        if a is None or b is None:
+        if a is None or b is None:   # both unreadable: settled, with the reference check listed under notTested
             return None if a is None and b is None else {'condition': 'the reference list could not be read'}
         gained = [q for q, v in a.items() if v and not b.get(q, False)]
         if gained:
@@ -447,7 +458,90 @@ KINDS = {
     'dialogue': (0x008B2170, 'Actor::InitiateDialogue', 'proven', 1, HF_RECORD, (0, 0)),
     'ref_cell': (0x00575BB0, 'TESObjectREFR::SetParentCell', 'proven', 1, HF_RECORD, (0, 0)),
 }
-DEFAULT_KINDS = tuple(k for k in KINDS if k != 'ref_cell')
+# On by default (fnv_session start): at most 6 hooks, the most useful and cheapest; the rest are opt-in.
+DEFAULT_KINDS = ('stage_command', 'stage', 'quest_enabled', 'activate', 'death', 'cell_attach')
+COMPANION_HOOKS = 32        # fnvmcp_engine.c HOOKS
+
+
+def _timeline_kind_at(address):
+    return next((k for k, v in KINDS.items() if v[0] == address), None)
+
+
+def timeline_hint(live, text):
+    """The Next line for a hook error (ALREADY_HOOKED, HOOK_REFUSED, too_many_hooks) when the timeline holds the
+    address or the slots: names the kind(s) and the exact call that frees them, else None. Reads no game memory."""
+    import re
+    text = str(text or '')
+    kinds = [k for k in dict.fromkeys(re.findall(r'\btl\.([a-z_]+)', text)) if k in KINDS]
+    state = getattr(live, 'timeline_state', None) or {}
+    if not kinds and state:
+        for a in re.findall(r'0x([0-9A-Fa-f]{6,8})\b', text):
+            kind = _timeline_kind_at(int(a, 16))
+            if kind and kind in (state.get('kinds') or ()):
+                kinds.append(kind)
+    if kinds:
+        return ('Next: the event timeline holds it (kind %s): fnv_events action=timeline_stop kinds=[%s], then call '
+                'again; fnv_events action=timeline_start kinds=[%s] turns it on afterwards.'
+                % (', '.join(kinds), ', '.join(kinds), ', '.join(kinds)))
+    if state.get('kinds') and re.search(r'too_many_hooks|no free (hook )?slot', text):
+        on = list(state['kinds'])
+        return ('Next: the event timeline holds %d of the companion\'s %d hook slots: fnv_events action=timeline_stop '
+                'kinds=[%s] frees them (timeline_start turns it on again).'
+                % (len(on), COMPANION_HOOKS, ', '.join(on)))
+    return None
+
+
+def own_hook_at(live, address):
+    """The label of this companion's hook on address, or None (a jump there is then another module's)."""
+    try:
+        return next((h['label'] for h in _deep(live).hooks() if int(h['target'], 16) == address), None)
+    except Exception:  # noqa: BLE001 - no hook support: not ours
+        return None
+
+
+class TimelineYield:
+    """Pause the timeline's hooks while a measurement needs `need` free hook slots (fnv_profile frame), and put them
+    back afterwards; the gap is kept in timeline_state['gaps'] and every timeline read reports it. Does nothing when
+    the slots are free or the timeline is off."""
+
+    def __init__(self, live, deep, need, by):
+        self.live, self.deep, self.need, self.by = live, deep, need, by
+        self.paused = None
+
+    def __enter__(self):
+        hooks = self.deep.hooks()
+        mine = [h for h in hooks if h['label'].startswith(TL_PREFIX)]
+        if not mine or COMPANION_HOOKS - len(hooks) >= self.need:
+            return None
+        frame = self._frame()
+        for h in mine:
+            self.deep.remove(h['id'])
+        self.paused = {'kinds': [h['label'][len(TL_PREFIX):] for h in mine], 'fromFrame': frame, 'by': self.by}
+        return self.paused
+
+    def __exit__(self, *exc):
+        if not self.paused:
+            return False
+        state = getattr(self.live, 'timeline_state', None) or {}
+        gap = dict(self.paused, toFrame=self._frame())
+        try:
+            out = Timeline(self.live).start(self.paused['kinds'], by=state.get('by', 'call'))
+            if out.get('skipped'):
+                gap['notRestored'] = [s['kind'] for s in out['skipped']]
+        except Exception as e:  # noqa: BLE001 - the measurement's answer must still come back
+            gap['notRestored'] = list(self.paused['kinds'])
+            gap['why'] = str(e)[:200]
+        state = getattr(self.live, 'timeline_state', None) or state
+        state.setdefault('gaps', []).append(gap)
+        self.live.timeline_state = state
+        self.paused['restored'] = not gap.get('notRestored')
+        return False
+
+    def _frame(self):
+        try:
+            return int(self.live.link.ping().get('frame') or 0)
+        except Exception:  # noqa: BLE001
+            return None
 
 
 def _rec_time(r):
@@ -506,6 +600,7 @@ class Timeline:
                 skipped.append({'kind': kind, 'function': function, 'code': e.code, 'why': str(e)[:200]})
         state.update(startFrame=state.get('startFrame', frame), startedAt=state.get('startedAt', time.time()),
                      by=state.get('by', by))
+        state['kinds'] = sorted(set(state.get('kinds') or ()) | set(on))
         self.live.timeline_state = state
         return verdict('Timeline on: %d kinds recorded' % len(on),
                        'Observe-only record hooks; read with fnv_events action=timeline, turn off with '
@@ -522,6 +617,9 @@ class Timeline:
                 removed.append(kind)
         if not self._hooks():
             self.live.timeline_state = None
+        elif getattr(self.live, 'timeline_state', None):
+            self.live.timeline_state['kinds'] = [k for k in self.live.timeline_state.get('kinds') or ()
+                                                 if k not in removed]
         return verdict('Timeline off' if removed else 'The timeline was not on',
                        'Removed %d hooks.' % len(removed), changed=bool(removed), removed=removed)
 
@@ -573,11 +671,13 @@ class Timeline:
             rows = [r for r in rows if r['kind'] in ('stage', 'stage_command', 'quest_enabled', 'quest_completed',
                                                      'quest_failed') and _names_form(r.get('subject'), quest)]
         listed = page(rows, limit, offset)
+        state = getattr(self.live, 'timeline_state', None) or {}
+        gaps = [g for g in state.get('gaps') or () if (g.get('toFrame') or 0) >= int(since or 0)]
         return verdict('%d timeline events%s' % (len(rows), ' since frame %d' % since if since else ''),
                        'Rows in frame order from the observe-only hooks; script and line are exact for a stage a '
                        'script command set, other rows name the calling engine function.',
                        **listed, lost={k: v for k, v in lost.items() if v} or None, kinds=sorted(hooks),
-                       overhead=self.overhead(hooks))
+                       gaps=gaps or None, overhead=self.overhead(hooks))
 
     # ------------------------------------------------------------------ decoding
     def decode(self, raw):

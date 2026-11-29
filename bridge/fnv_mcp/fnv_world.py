@@ -939,10 +939,13 @@ class WorldTools:
     def frame_profile(self, seconds=3.0, keep=False):
         self.live.in_game()
         installed, refused = [], []
+        from .fnv_determinism import TimelineYield
+        timeline = TimelineYield(self.live, self.agent.deep, len(FRAME_HOOKS), 'fnv_profile frame')
         try:
             for h in self.agent.deep.hooks():
                 if h['label'].startswith(FRAME_PREFIX):
                     self.agent.deep.remove(h['id'])
+            timeline.__enter__()      # too few free hook slots: the timeline's hooks pause for the measurement
             for address, label, what in FRAME_HOOKS:
                 raw = self.live.reads([(address, 24)])[0]
                 clean = self.agent.deep._clean_bytes(address, 24)
@@ -982,6 +985,7 @@ class WorldTools:
                         self.agent.deep.remove(h['id'])
                     except Exception:
                         pass
+            timeline.__exit__(None, None, None)
         frames = (f1 - f0) if f0 is not None and f1 is not None else None
         frame_row = next((r for r in rows if r['subsystem'] == 'frame'), None)
         n = frame_row['calls'] if frame_row and frame_row['calls'] else frames or 1
@@ -998,6 +1002,7 @@ class WorldTools:
         return {'seconds': _r(wall, 2), 'frames': frames, 'fps': _r(frames / wall, 1) if frames else None,
                 'msPerFrame': _r(total_ms / n, 2) if total_ms else None, 'subsystems': rows, 'notInstalled': refused or None,
                 'notCalledOnMainThread': not_called or None,
+                'timelinePaused': timeline.paused,
                 'iNumHWThreads': threads,
                 'note': 'Inclusive times of main-thread functions (a child is also inside its parent); render includes '
                         'waiting for vsync / the GPU, so with vsync on it fills the frame up to the refresh rate. With '

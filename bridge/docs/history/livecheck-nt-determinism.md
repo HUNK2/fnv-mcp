@@ -35,11 +35,14 @@ pending), `loading flag and menu mode`.
 
 | Step | Call | Pass |
 |---|---|---|
-| 2a | `fnv_session action=start` | Its result says `timeline=` on with the kinds; `fnv_hooks action=list` shows 14 `tl.*` hooks. |
+| 2a | `fnv_session action=start` | Its result's `timeline.on` lists the 6 default kinds (stage_command, stage, quest_enabled, activate, death, cell_attach); `fnv_hooks action=list` shows 6 `tl.*` hooks. Then `fnv_selftest`: the `TESObjectREFR::Activate` hooks row is `ok` ("carries the companion's own hook tl.activate"), not degraded. |
+| 2a2 | `fnv_events action=timeline_start kinds=["package","combat_start","combat_stop","combat_target","dialogue"]` (needed by 2d and the package rows) | `kinds` lists 11; `skipped` empty. |
 | 2b | Walk to a door and open it: `fnv_ui_do` or `fnv_input key=E` facing it. Then `fnv_events action=timeline kinds=["activate"]` | One `activate` row: `subject` the player (form id 00000014), `object` the door. |
 | 2c | `fnv_console command="setstage <a test quest of a test plugin> 10"`, then a quest script that runs `SetStage` (any test plugin with a stage set from a script, e.g. fnv_spec quest with a script). `fnv_events action=timeline quest=<its EditorID>` | A `stage` row with `value: 10` from the console (no `script`), and one from the script with `issuedBy: "script command SetStage"` and `script` naming the script and an offset. |
 | 2d | `fnv_console command="<NPC ref>.kill"`; read `kinds=["death","combat_stop"]` | A `death` row whose subject is the NPC. |
-| 2e | `fnv_events action=timeline` with no filter | `overhead.callsPerFrame` and `boundMicrosecondsPerFrame` present; `noisy` names any kind above 50 calls a frame. Compare `fnv_profile` frame time with the timeline on and after `fnv_events action=timeline_stop`: the difference must be at most about `boundMicrosecondsPerFrame`. |
+| 2e | `fnv_events action=timeline_stop kinds=["package","combat_start","combat_stop","combat_target","dialogue"]` (back to the 6 defaults), then `fnv_profile action=frame seconds=5` | `notInstalled` is null (all 18 subsystems hooked) and `timelinePaused` is null: the default timeline leaves enough slots. Write down `msPerFrame` (A). `fnv_events action=timeline`: note `overhead.boundMicrosecondsPerFrame` (B). |
+| 2e2 | `fnv_events action=timeline_stop`, then `fnv_profile action=frame seconds=5` | `msPerFrame` (C). Pass: A - C is at most about B / 1000 ms plus noise (run each twice; the spread of the two C runs is the noise), and under 1 percent of C. |
+| 2e3 | `fnv_events action=timeline_start kinds=[<all 15 kinds>]`, then `fnv_profile action=frame` | `notInstalled` null; `timelinePaused` lists the kinds with `restored: true`; `fnv_hooks action=list` shows the 15 `tl.*` hooks again; `fnv_events action=timeline` has a `gaps` entry by "fnv_profile frame" with its from and to frames. Then `fnv_trace` on `TESObjectREFR::Activate`: refused ALREADY_HOOKED, and the message ends with `fnv_events action=timeline_stop kinds=[activate]`. |
 | 2f | `fnv_events action=timeline_stop` | `fnv_hooks action=list` shows no `tl.*` hook; `fnv_events action=timeline` answers `TIMELINE_OFF`. |
 | 2g | Set `"timeline": false` under `fnv` in the project file, `fnv_session action=start` | Result says the timeline is off because of the project; no `tl.*` hooks. Set it back afterwards. |
 

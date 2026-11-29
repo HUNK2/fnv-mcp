@@ -246,7 +246,7 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                 'since': 'Return companion events (loads, saves, script errors) after this sequence number. Pass the '
                          'next value of the previous answer; 0 (default) returns all kept events. timeline: the first frame.',
                 'quest': 'timeline: only this quest (form id or EditorID).',
-                'kinds': 'timeline*: kinds such as stage, activate, package, death (ref_cell only when named).',
+                'kinds': 'timeline*: kinds such as stage, activate, death; package, combat_* opt-in.',
                 'limit': 'timeline: most rows. Default 100.',
                 'subscribe': 'xNVSE event names to start recording in the game, such as onactivate, onhit, ondeath, '
                              'onadd, onload.',

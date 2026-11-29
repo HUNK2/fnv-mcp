@@ -608,6 +608,10 @@ class SelfTest:
                 if raw is None:
                     return 'broken', 'unreadable'
                 if raw[0] == 0xE9:
+                    from .fnv_determinism import own_hook_at
+                    label = own_hook_at(live, address)
+                    if label:
+                        return 'ok', 'carries the companion\'s own hook %s' % label
                     return 'degraded', 'starts with another module\'s jump (hooks chain behind it)'
                 if expect and not raw.hex().startswith(expect):
                     return 'broken', 'prologue %s, expected %s...' % (raw.hex(), expect)
