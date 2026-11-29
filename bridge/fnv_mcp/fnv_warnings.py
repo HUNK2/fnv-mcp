@@ -208,6 +208,23 @@ def _has_string(fmt):
     return any(m.group(5) in 'sS' for m in SPEC.finditer(fmt))
 
 
+# ---- task 1 (nt-path-read), R5: preset=pathing keeps the pathing and navmesh warnings, each with the tool that
+# answers it (fnv_navmesh.PATHING_WARNINGS) ----
+def _preset(rows, preset):
+    if not preset:
+        return rows
+    if preset != 'pathing':
+        raise ValueError('preset is pathing')
+    from .fnv_navmesh import pathing_warning
+    out = []
+    for r in rows:
+        sentence = pathing_warning(r['text'])
+        if sentence:
+            out.append(dict(r, answer=sentence))
+    return out
+# ---- end task 1 ----
+
+
 def category_of(text):
     head, colon, _ = text.partition(':')
     if colon:
@@ -478,9 +495,11 @@ class Warnings:
                        seededFromOtherFile=bool(effective and effective != target),
                        next='Call fnv_game restart (or fnv_game launch when the game is closed), then fnv_warnings read.')
 
-    def read(self, since='mark', category=None, text=None, plugin=None, source=None, limit=100, offset=0, brief=False):
+    def read(self, since='mark', category=None, text=None, plugin=None, source=None, limit=100, offset=0, brief=False,
+             preset=None):
         rows, files, notes = self.collect(since, [source] if source else None)
         total = len(rows)
+        rows = _preset(rows, preset)
         by_category = Counter(r['category'] for r in rows if r['source'] == 'engine')
         if category:
             rows = [r for r in rows if r['category'].lower() == category.lower()]
@@ -496,7 +515,7 @@ class Warnings:
         head = '%d engine warnings %s' % (engine, when)
         if havok:
             head += ' and %d Havok messages' % havok
-        if category or text or plugin:
+        if category or text or plugin or preset:
             head += ' match the filter (of %d lines %s)' % (total, when)
         elif engine and by_category:
             name, count = by_category.most_common(1)[0]
@@ -511,8 +530,9 @@ class Warnings:
             return 'No log file exists. Call fnv_warnings status: the setting may be off or the game has not started.'
         return 'Nothing new. Use since=start to read the whole files.'
 
-    def summary(self, since='mark', top=10):
+    def summary(self, since='mark', top=10, preset=None):
         rows, files, notes = self.collect(since)
+        rows = _preset(rows, preset)
         engine = [r for r in rows if r['source'] == 'engine']
         categories = Counter(r['category'] for r in engine)
         plugins = Counter(p for r in rows for p in plugins_in(r['text']))
@@ -570,7 +590,8 @@ class Warnings:
         table = {
             'status': self.status, 'enable': self.enable, 'clear': self.clear,
             'read': lambda: self.read(a.get('since', 'mark'), a.get('category'), a.get('text'), a.get('plugin'),
-                                      a.get('source'), a.get('limit', 100), a.get('offset', 0), a.get('brief', False)),
-            'summary': lambda: self.summary(a.get('since', 'mark'), a.get('top', 10)),
+                                      a.get('source'), a.get('limit', 100), a.get('offset', 0), a.get('brief', False),
+                                      a.get('preset')),
+            'summary': lambda: self.summary(a.get('since', 'mark'), a.get('top', 10), a.get('preset')),
             'capture': lambda: self.capture_run(a.get('mode') or 'start')}
         return dispatch(action, table)
