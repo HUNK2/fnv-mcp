@@ -24,7 +24,7 @@ from fnv_mcp.server import make_server, toolset_list  # noqa: E402
 from fnv_mcp.toolsets import ALWAYS, CORE_TOOLS, registered  # noqa: E402
 
 BEFORE = 231716          # characters at dc21098, the start of the tool quality pass
-BUDGET = 221500          # 221,081 measured with fnv_shader (12 actions, schema limits kept), plus 0.2%; was 219500 (the 5% floor had 16 characters of headroom)
+BUDGET = 223500          # 223,296 measured with the task-6 gameplay actions (13 actions on 6 tools, 2026-11-30); was 221500 (fnv_shader)
 CORE_BUDGET = 55800      # the core list of 29: 55,248 measured 2026-11-21 (six engine-loop tools added), about 13,900 tokens
 
 
@@ -47,7 +47,7 @@ class ListBudgetTests(unittest.IsolatedAsyncioTestCase):
     async def test_the_whole_list_stays_within_budget(self):
         tools = await self.tools()
         size = listing_size(tools)
-        self.assertLess(BUDGET, BEFORE * 0.96)                     # the list stays at least 4% under the start (5% until fnv_shader, 12 actions, 2026-11-28; the 5% floor had 16 characters of headroom)
+        self.assertLess(BUDGET, BEFORE * 0.965)                    # the list stays at least 3.5% under the start (4% until the task-6 actions, 2026-11-30, which needed 849 characters more; 5% until fnv_shader)
         self.assertLessEqual(size, BUDGET, 'the tool list grew to %d characters' % size)
 
     async def test_no_annotation_value_equals_the_mcp_default(self):

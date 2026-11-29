@@ -751,7 +751,7 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                  'limit': 'Maximum number of rows returned.',
                  'offset': 'Number of rows to skip, for paging.'},
  'fnv_systems': {'action': 'Which game system to query: formulas (catalog), formula, sweep, progression, needs, perk, '
-                           'barter, zone or crime.',
+                           'barter, zone, crime, reputation, challenges or stats.',
                  'name': 'For formula and sweep: the formula or engine function name. For perk: the PERK. For zone: '
                          'the ECZN. For barter: an optional vendor.',
                  'args': 'For formula and sweep: the argument values to pass. For barter: the list of items to price.',
@@ -888,5 +888,19 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                     'strength': 'For action=imagespace: strength of the modifier. Default 1.',
                     'distance': 'For action=duplicate: distance in game units for placing the copy. Default 0.',
                     'count': 'For action=duplicate: how many copies to place, 1 to 20.'}}
+
+# tool build task 6 (gameplay AI)
+_MODE = 'start (installs the observe-only hooks), read (default) or stop (removes them).'
+PARAM_DOCS['fnv_systems']['limit'] = 'For reputation, challenges, stats: rows per page.'
+PARAM_DOCS['fnv_vats_odds']['action'] = 'odds (default) or queue.'
+PARAM_DOCS['fnv_effects'] = {'action': 'list (default) or log.', 'mode': 'For log: ' + _MODE + ' start ref: that target only.',
+                             'limit': 'For log: most attempts returned.'}
+PARAM_DOCS['fnv_actor_ai'] = {'action': 'state (default), barks or census.',
+                              'bark': 'For barks: play this bark type (out_of_ammo, crippled...) from ref.',
+                              'allow_unproven': 'For a bark: allow the probable trigger function.',
+                              'limit': 'For census: rows per page.'}
+PARAM_DOCS['fnv_reaction'] = {'action': 'relation (default) or crimes.', 'limit': 'For crimes: rows per page.'}
+PARAM_DOCS['fnv_combat'] = {'action': 'state (default), plan or threat.', 'mode': 'For plan: ' + _MODE,
+                            'limit': 'For plan and threat: rows per page.'}
 
 PARAM_FIXES: dict[str, dict[str, tuple[str, str]]] = {}

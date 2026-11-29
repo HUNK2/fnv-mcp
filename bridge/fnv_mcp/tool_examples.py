@@ -553,7 +553,27 @@ ACTIONS = {
         'perk': 'Can the player take a perk now, and what fails.',
         'barter': 'Buy and sell prices of items as the barter menu computes them.',
         'zone': 'The level an encounter zone uses now.',
-        'crime': 'Karma (New Vegas keeps no bounty).'},
+        'crime': 'Karma (New Vegas keeps no bounty).',
+        'reputation': 'Fame, infamy and rank for every faction reputation.',
+        'challenges': 'Progress and completion of every challenge.',
+        'stats': 'The 43 misc stats (Stats menu, GetPCMiscStat).'},
+    'fnv_effects': {
+        'list': 'Active effects of an actor.',
+        'log': 'Each attempt to apply an effect: added, stacked or refused, and why.'},
+    'fnv_actor_ai': {
+        'state': 'What an actor is doing: package, process, combat target, detection.',
+        'barks': 'The follower bark queue and teammates; a test bark.',
+        'census': 'Which actor is in which process list.'},
+    'fnv_reaction': {
+        'relation': 'How two actors relate and the rule that decides hostility.',
+        'crimes': 'The crimes on record: witnesses, reported, guards responding.'},
+    'fnv_combat': {
+        'state': "An actor's combat controller.",
+        'plan': 'What the combat planner searched: nodes, dead ends, costs.',
+        'threat': 'Threat map, reserved cover and the strategy of each group.'},
+    'fnv_vats_odds': {
+        'odds': 'VATS hit chance per target and limb.',
+        'queue': 'The VATS mode and command queue.'},
     'fnv_test': {
         'run': 'Run one scenario file or inline YAML and report each step.',
         'run_all': 'Run every scenario in a folder.',

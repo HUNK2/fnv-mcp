@@ -136,6 +136,43 @@ ACTION_PARAMS = {
         'steps': {'steps', 'name', 'start', 'plugins', 'setup', 'teardown', 'deterministic', 'repeat',
                   'timeout_seconds', 'relaunch_on_crash'},
     }},
+    # tool build task 6 (gameplay AI): the older action of each tool is its default
+    'fnv_effects': {'actions': {
+        'list': {'ref'},
+        'log': {'mode', 'ref', 'limit'},
+    }},
+    'fnv_actor_ai': {'actions': {
+        'state': {'ref'},
+        'barks': {'bark', 'ref', 'allow_unproven'},
+        'census': {'ref', 'limit'},
+    }},
+    'fnv_reaction': {'actions': {
+        'relation': {'actor', 'other'},
+        'crimes': {'actor', 'limit'},
+    }},
+    'fnv_combat': {'actions': {
+        'state': {'actor'},
+        'plan': {'mode', 'actor', 'limit'},
+        'threat': {'actor', 'limit'},
+    }},
+    'fnv_vats_odds': {'actions': {
+        'odds': {'target', 'limb', 'include_terms'},
+        'queue': set(),
+    }},
+    'fnv_systems': {'actions': {
+        'formulas': set(),
+        'formula': {'name', 'args'},
+        'sweep': {'name', 'args', 'index', 'start', 'stop', 'steps'},
+        'progression': set(),
+        'needs': set(),
+        'perk': {'name'},
+        'barter': {'args', 'name'},
+        'zone': {'name'},
+        'crime': set(),
+        'reputation': {'name', 'limit'},
+        'challenges': {'name', 'limit'},
+        'stats': {'name', 'limit'},
+    }},
 }
 
 
