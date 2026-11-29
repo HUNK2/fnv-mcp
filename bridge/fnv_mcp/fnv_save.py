@@ -160,6 +160,14 @@ def fid(v):
     return None if v is None else '%08X' % v
 
 
+def _form_of(key):
+    """The form id a global variable key names, or None for a label such as UNRESOLVED."""
+    try:
+        return int(key, 16)
+    except (TypeError, ValueError):
+        return None
+
+
 def width_max(tbyte):
     return (1, 2, 4, 4)[tbyte >> 6]
 
@@ -271,9 +279,10 @@ class Save:
             return {}
         r = Buffer(body, self.ids)
         out = {}
-        for _ in range(r.count()):
+        for n in range(r.count()):
             form = r.form()
-            out[fid(form)] = r.f32()
+            # a plugin index past the list names no form: keep the value under a label (a None key broke sorting)
+            out[fid(form) or 'UNRESOLVED-%d' % n] = r.f32()
         return out
 
     def initial_kind(self, change):
@@ -513,7 +522,7 @@ def inspect(path, types=None, forms=None, limit=100, offset=0, screenshot_to=Non
     if include_globals:
         values = save.global_variables()
         if namer:
-            out['globalVariables'] = {k: {'value': v, 'editorId': namer.edid(save, int(k, 16))} for k, v in values.items()}
+            out['globalVariables'] = {k: {'value': v, 'editorId': namer.edid(save, _form_of(k))} for k, v in values.items()}
         else:
             out['globalVariables'] = values
     if screenshot_to:
@@ -581,7 +590,7 @@ def diff(path_a, path_b, types=None, forms=None, limit=200, namer=None):
         changed.append(entry)
     order = lambda e: (e['type'], e['form'] or '')  # noqa: E731
     ga, gb = a.global_variables(), b.global_variables()
-    globals_changed = [{'global': k, 'editorId': namer.edid(b, int(k, 16)) if namer else None,
+    globals_changed = [{'global': k, 'editorId': namer.edid(b if k in gb else a, _form_of(k)) if namer else None,
                         'before': ga.get(k), 'after': gb.get(k)}
                        for k in sorted(set(ga) | set(gb)) if ga.get(k) != gb.get(k)]
     other_globals = []

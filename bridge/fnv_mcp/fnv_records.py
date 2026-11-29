@@ -20,7 +20,7 @@ import zlib
 from pathlib import Path
 
 from .esp import assets
-from .esp.codec import inflate
+from .esp.codec import FormatError, decompress
 from .fnv_data import DataError, NOT_FORMS, STRING_TAGS, load_order, read_record
 from .fnv_state import locked
 from .safe_paths import no_unc
@@ -76,14 +76,17 @@ def scan_references(path, exists, condition_params=None):
             pos += 24
             continue
         body_at = pos + 24
+        if body_at + size > end:
+            raise DataError('BAD_PLUGIN', '%s is truncated: the %s record at offset %d runs %d bytes past the end '
+                            'of the file' % (path, tag.decode('latin-1'), pos, body_at + size - end))
         if tag in SKIP_REFS or not size:
             pos = body_at + size
             continue
         body = data[body_at:body_at + size]
         if flags & 0x00040000:
             try:
-                body = inflate(body[4:], struct.unpack_from('<I', body.ljust(4, bytes(1)))[0])
-            except zlib.error:
+                body = decompress(body)       # keeps a vanilla stream that only fails its Adler-32 (LAND 00150FC0)
+            except FormatError:
                 pos = body_at + size
                 continue
         rtype = tag.decode('latin-1')

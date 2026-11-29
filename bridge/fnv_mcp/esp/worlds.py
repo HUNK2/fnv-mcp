@@ -37,7 +37,10 @@ def world_layout(path, world_form):
         if key in _CACHE:
             return _CACHE[key]
     data = path.read_bytes()
-    found = _scan(data, world_form)
+    try:
+        found = _scan(data, world_form)
+    except struct.error as e:
+        raise WorldError('%s is truncated or damaged (%s)' % (path.name, e)) from None
     if found is None:
         raise WorldError('no world %08X in %s' % (world_form, path.name))
     with _LOCK:
@@ -53,11 +56,15 @@ def _scan(data, world_form):
         tag, size, glabel, gtype = _GROUP.unpack_from(data, pos)
         if tag != b'GRUP':
             raise WorldError('expected a top group at %d' % pos)
+        if size < 24 or pos + size > end:
+            raise WorldError('top group at %d has an impossible size %d' % (pos, size))
         if gtype == 0 and glabel == b'WRLD':
             p, gend = pos + 24, pos + size
             while p + 24 <= gend:
                 tag, size2, glabel2, gtype2 = _GROUP.unpack_from(data, p)
                 if tag == b'GRUP':
+                    if size2 < 24 or p + size2 > gend:
+                        raise WorldError('group at %d has an impossible size %d' % (p, size2))
                     if gtype2 == 1 and glabel2 == label:
                         out = {'persistent': None, 'cells': {}}
                         _walk(data, p + 24, p + size2, out, None, None)
@@ -74,6 +81,8 @@ def _walk(data, p, end, out, block, subblock):
     while p + 24 <= end:
         tag, size, label, gtype = _GROUP.unpack_from(data, p)
         if tag == b'GRUP':
+            if size < 24 or p + size > end:
+                raise WorldError('group at %d has an impossible size %d' % (p, size))
             if gtype == 4:
                 _walk(data, p + 24, p + size, out, label, None)
             elif gtype == 5:

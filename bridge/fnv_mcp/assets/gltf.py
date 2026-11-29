@@ -15,22 +15,51 @@ class Glb:
         magic, _version, length = struct.unpack_from('<4sII', data, 0)
         if magic != b'glTF':
             raise ValueError('%s is not a glb' % path)
+        length = min(length, len(data))
         off, self.doc, self.bin = 12, None, b''
         while off < length:
             clen, ctype = struct.unpack_from('<II', data, off)
+            if off + 8 + clen > len(data):
+                raise ValueError('a chunk of %s runs %d bytes past the end of the file' % (path, off + 8 + clen - len(data)))
             chunk = data[off + 8:off + 8 + clen]
             if ctype == 0x4E4F534A:
                 self.doc = json.loads(chunk)
             elif ctype == 0x004E4942:
                 self.bin = chunk
             off += 8 + clen
+        if self.doc is None:
+            raise ValueError('%s has no JSON chunk' % path)
         self.nodes = self.doc['nodes']
         self.parent = {}
         for i, n in enumerate(self.nodes):
             for c in n.get('children', []):
                 self.parent[c] = i
+        self._check_cycles()
         self._globals = {}
         self.by_name = {n.get('name'): i for i, n in enumerate(self.nodes)}
+
+    def _check_cycles(self):
+        """A node that is its own ancestor would recurse forever in tree() and world()."""
+        state = {}                       # node -> 1 while on the path, 2 when done
+        for start in range(len(self.nodes)):
+            if state.get(start):
+                continue
+            stack = [(start, iter(self.nodes[start].get('children', [])))]
+            state[start] = 1
+            while stack:
+                node, children = stack[-1]
+                for c in children:
+                    if not isinstance(c, int) or not 0 <= c < len(self.nodes):
+                        raise ValueError('node %d has a child %r that is not a node' % (node, c))
+                    if state.get(c) == 1:
+                        raise ValueError('node %d is its own ancestor (a cycle in the node tree)' % c)
+                    if not state.get(c):
+                        state[c] = 1
+                        stack.append((c, iter(self.nodes[c].get('children', []))))
+                        break
+                else:
+                    state[node] = 2
+                    stack.pop()
 
     def accessor(self, index):
         acc = self.doc['accessors'][index]
@@ -46,9 +75,12 @@ class Glb:
             if stride == dtype.itemsize * width:
                 out = np.frombuffer(self.bin, dtype, count * width, start).reshape(count, width).copy()
             else:
-                out = np.array([np.frombuffer(self.bin, dtype, width, start + i * stride) for i in range(count)], dtype)
+                out = np.array([np.frombuffer(self.bin, dtype, width, start + i * stride) for i in range(count)],
+                               dtype).reshape(count, width)
         if acc.get('normalized') and dtype.kind in 'iu':
             out = out.astype(np.float32) / np.iinfo(dtype).max
+            if dtype.kind == 'i':
+                out = np.maximum(out, -1.0)      # glTF: the most negative value (-128 of int8) is -1.0, not -1.008
         return out[:, 0] if width == 1 else out
 
     def scene_roots(self):

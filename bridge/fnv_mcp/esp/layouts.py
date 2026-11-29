@@ -197,7 +197,10 @@ def canonical_order(rtype, subs):
     keyed, last, in_list = [], -1, False
     for i, s in enumerate(subs):
         inside = rtype in OWN_TAGS_IN_LIST and s.tag == 'DATA'      # a PERK effect's DATA
-        in_list = (s.tag in parts and s.tag not in order) or (in_list and (s.tag in parts or inside))
+        # a tag the type's own order names (an RCPE's CTDA) leaves the list; only a PERK's effects own such tags
+        in_list = (s.tag in parts and s.tag not in order) or (
+            in_list and (inside or (s.tag in parts and (s.tag not in order or rtype in OWN_TAGS_IN_LIST)))
+        )
         if in_list and '*' in order:
             last = order.index('*')          # a list's parts (and the DATA or CTDA inside them) stay together
         elif s.tag in order:
@@ -304,6 +307,9 @@ def decode(rtype, tag, data, form_name=None):
     return out
 
 
+FLOAT32_MAX = 3.4028234663852886e38
+
+
 def _value(code, table, value, resolve, where):
     if isinstance(table, dict):
         if _is_flags(table):
@@ -324,7 +330,13 @@ def _value(code, table, value, resolve, where):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise SpecError(where, 'expected a number')
     if code in ('f', 'd'):
-        return float(value)
+        try:
+            number = float(value)
+        except OverflowError:
+            number = float('inf')
+        if number != number or number in (float('inf'), float('-inf')) or (code == 'f' and abs(number) > FLOAT32_MAX):
+            raise SpecError(where, 'a finite number that fits this field (%s)' % ('32-bit float' if code == 'f' else 'double'))
+        return number
     if isinstance(value, float) and not value.is_integer():
         raise SpecError(where, 'expected an integer')
     value = int(value)
@@ -526,6 +538,7 @@ def terminal_menu(rtype, subs, items, resolve, where):
     for n, item in enumerate(items):
         w = '%s[%d]' % (where, n)
         if not isinstance(item, dict) or not isinstance(item.get('text'), str) or \
+                not isinstance(item.get('result', ''), str) or \
                 set(item) - {'text', 'result', 'note', 'submenu', 'flags', 'conditions'}:
             raise SpecError(w, 'give "text" and optionally "result", "note", "submenu", "flags", "conditions"')
         made += [Subrecord('ITXT', zstring(item['text'])), Subrecord('RNAM', zstring(item.get('result', '')))]
@@ -679,8 +692,11 @@ def body_parts(rtype, subs, items, resolve, where):
             if field not in layout:
                 raise SpecError('%s.%s' % (w, field), 'unknown body part field (known: %s)' % ', '.join(layout))
             index, code, table = layout[field]
-            struct.pack_into('<' + code, data, _struct(STRUCTS['BPTD']['BPND'], index).size,
-                             _value(code, table, value, resolve, '%s.%s' % (w, field)))
+            try:
+                struct.pack_into('<' + code, data, _struct(STRUCTS['BPTD']['BPND'], index).size,
+                                 _value(code, table, value, resolve, '%s.%s' % (w, field)))
+            except struct.error:
+                raise SpecError('%s.%s' % (w, field), 'does not fit this body part data (%d bytes)' % len(data)) from None
         subs[at] = Subrecord('BPND', bytes(data))
 
 
@@ -731,7 +747,7 @@ def read_lists(rtype, subs, form_name=None):
                 parts[-1].update(decode('BPTD', 'BPND', s.data, form_name) or {})
         out['parts'] = parts
     elif rtype == 'PERK':
-        effects, current = [], None
+        effects, current, epft = [], None, None
         for s in subs:
             if s.tag == 'PRKE' and len(s.data) == 3:
                 current = {'kind': {0: 'quest', 1: 'ability', 2: 'entry_point'}.get(s.data[0], s.data[0]),
@@ -745,8 +761,12 @@ def read_lists(rtype, subs, form_name=None):
                     current['function'] = next((k for k, v in ENTRY_FUNCTIONS.items() if v == s.data[1]), s.data[1])
                 elif current['kind'] == 'ability' and len(s.data) == 4:
                     current['ability'] = form(struct.unpack('<I', s.data)[0])
+            elif s.tag == 'EPFT' and len(s.data) == 1:
+                epft = s.data[0]
             elif current is not None and s.tag == 'EPFD' and len(s.data) == 4:
-                current['value'] = f32(struct.unpack('<f', s.data)[0])
+                # EPFT 3 (leveled item) holds a FormID, not a float
+                current['value'] = form(struct.unpack('<I', s.data)[0]) if epft == 3 else \
+                    f32(struct.unpack('<f', s.data)[0])
             elif s.tag == 'PRKF':
                 current = None
         out['effects'] = effects
