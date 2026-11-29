@@ -9,6 +9,20 @@ Entry: {'by': the parameter that picks the action (default 'action'), 'common': 
 'actions': {action: parameters it takes}}."""
 
 ACTION_PARAMS = {
+    'fnv_events': {'actions': {
+        'read': {'since', 'subscribe', 'unsubscribe', 'sink_since', 'ref'},
+        'timeline': {'since', 'ref', 'quest', 'kinds', 'limit'},
+        'timeline_start': {'kinds'},
+        'timeline_stop': {'kinds'},
+    }},
+    'fnv_rng': {'actions': {'state': {'seed'}, 'seed': {'seed'}, 'draws': {'frames', 'seconds'}}},
+    'fnv_replay': {'actions': {
+        'record': {'name', 'seed'},
+        'stop': set(),
+        'play': {'name', 'load'},
+        'list': set(),
+        'verify': {'name', 'load', 'against'},
+    }},
     'fnv_shader': {'actions': {
         'compile': {'source', 'profile'},
         'engine_list': {'filter'},

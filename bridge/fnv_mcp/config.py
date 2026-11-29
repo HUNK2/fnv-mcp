@@ -47,6 +47,9 @@ class FnvSettings(BaseModel):
     # What the call log (state/fnv/calls.jsonl) keeps of each call's arguments: "names" (default), "values" (also
     # the values, cut to 200 characters, the profile folder as %USERPROFILE%) or "off". The log stays on this machine.
     call_log_arguments: Literal['off', 'names', 'values'] = 'names'
+    # Whether fnv_session start turns on the event timeline (fnv_events action=timeline: observe-only hooks on about
+    # a dozen engine functions). false is its off switch; fnv_events action=timeline_stop turns it off at any time.
+    timeline: bool = True
 
 
 class Project(BaseModel):

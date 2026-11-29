@@ -494,7 +494,17 @@ ACTIONS = {
         'record': 'Save the game as the start, seed the random numbers and record input frame by frame.',
         'stop': 'Write the replay.',
         'play': 'Load the start save and play the input again at the same frames.',
-        'list': 'Saved replays.'},
+        'list': 'Saved replays.',
+        'verify': 'Play with a run fingerprint and name the first frame, field and entity that differ.'},
+    'fnv_events': {
+        'read': 'Loads, saves and script errors the companion kept, and subscribed xNVSE events.',
+        'timeline': 'The always-on recorder: stages (with the script), quests, activation, AI, combat, cells.',
+        'timeline_start': 'Turn the timeline hooks on (fnv_session start does it).',
+        'timeline_stop': 'Turn the timeline hooks off.'},
+    'fnv_rng': {
+        'state': "The generator's index and last value.",
+        'seed': 'Seed it like MersenneTwister::Seed.',
+        'draws': 'Count the draws of N frames by the function that asked.'},
     'fnv_script_coverage': {
         'start': 'Record every script statement that runs.',
         'stop': 'Per script, the share of lines run and the lines never run.',
