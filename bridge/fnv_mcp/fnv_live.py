@@ -1367,7 +1367,10 @@ class LiveService:
         fn = engine.functions.get(address, {})
         return address, record, fn.get('signature') or '', fn.get('proof')
 
-    def engine_call(self, function, this=None, args=None, returns='int', convention=None, allow_unproven=False):
+    def engine_call(self, function, this=None, args=None, returns='int', convention=None, allow_unproven=False,
+                    guard=False):
+        """guard=True runs even a proven function under the companion's guard (a fault returns instead of crashing
+        the game): for callers that pass a pointer they read from game memory (final review I2)."""
         self.ready()
         if re.match(r'^0x[0-9A-Fa-f]{6,8}$', function or ''):
             address = int(function, 16)
@@ -1431,7 +1434,7 @@ class LiveService:
         self.changing('engine call %s' % (record.get('name') or function))
         ret = {'float': 'f', 'double': 'f', 'void': 'v'}.get(returns, 'i')
         # Unproven functions run under the companion's guard (wire 2): a fault returns instead of crashing the game.
-        guarded = status not in ('proven', 'class_proven')
+        guarded = guard or status not in ('proven', 'class_proven')
         result = self.link.one('call', word(address), ret + ('g' if guarded else ''), word(ecx), word(edx),
                                *[word(w) for w in words])
         if result.get('fault'):

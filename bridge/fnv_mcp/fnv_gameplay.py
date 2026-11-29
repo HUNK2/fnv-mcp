@@ -12,8 +12,9 @@ Each action is a new action on an existing tool:
   fnv_actor_ai census           which actor is in which process list (high, middle high, middle low, low)
   fnv_vats_odds queue           the VATS command queue and mode
 
-Every address and layout is in fnv_facts.GAMEPLAY_FACTS with its proof status; none of them was checked in the game
-when this was written (live: pending; bridge/docs/history/livecheck-nt-gameplay.md). Functions with a decomp name
+Every address and layout is in fnv_facts.GAMEPLAY_FACTS with its proof status and live status (checked live
+2026-11-30, bridge/docs/history/livecheck-nt-gameplay.md); each answer's `live` field is read from those facts
+(LIVE_KEYS below). Functions with a decomp name
 only (FindCrime 0x00972570, ExpandNode 0x009950C0, AddActiveEffect, StackActiveEffect) are never called: they are
 hooked to observe or not used at all. No action calls an engine function on a pointer it walked.
 """
@@ -22,9 +23,24 @@ import struct
 
 from .fnv_conv import ConvError, page, resolve_ref, verdict
 from .fnv_engine_ai import SEL_ARG, EngineAITools, GET_COMBAT_CONTROLLER, _f, _r
-from .fnv_facts import ACTOR_VALUES
+from .fnv_facts import ACTOR_VALUES, live_status
 from .fnv_link import word
 from .fnv_live import LiveError
+
+# the GAMEPLAY_FACTS behind each action's answer: its `live` field is read from them (final review M2)
+LIVE_KEYS = {
+    'effects_log': ('MagicTarget::AddActiveEffect', 'MagicTarget::StackActiveEffect', 'ActiveEffect.layout',
+                    'EffectSetting.flags'),
+    'reputation': ('TESDataHandler.reputations', 'TESReputation.values', 'TESReputation::GetReputationLevel'),
+    'challenges': ('TESChallenge.progress',),
+    'stats': ('MiscStats.table',),
+    'crimes': ('ProcessLists.crimeLists', 'Crime.layout', 'ExtraPlayerCrimeList.crimes'),
+    'combat_plan': ('CombatPlanner::ExpandNode',),
+    'combat_threat': ('CombatManager.pointer', 'CombatThreat.layout', 'CombatGroup.strategy'),
+    'barks': ('FollowerBarks.queue', 'PlayerCharacter.teammates'),
+    'census': ('ProcessLists.levels',),
+    'vats_queue': ('VATS.singleton',),
+}
 
 SEL_ECX = 1
 
@@ -191,7 +207,7 @@ class GameplayTools(EngineAITools):
                              'ActiveEffect layout (CommonLibNV ActiveEffect.h: spell +0x08, effect item +0x0C, '
                              'magnitude +0x1C, duration +0x20, caster +0x28, spell type +0x2C, source +0x3C)',
                              'EffectSetting flags +0x58 (bit 0 hostile), resist actor value +0x68 (CommonLibNV)'],
-                       live='pending: see docs/history/livecheck-nt-gameplay.md')
+                       live=live_status(*LIVE_KEYS['effects_log']))
 
     def _effect_rows(self, adds, stacks):
         entries = []
@@ -321,7 +337,7 @@ class GameplayTools(EngineAITools):
                              '0x00616A20 and GetNegativeRatio 0x00616A40, proven, read them)',
                              'rank rule of TESReputation::GetReputationLevel 0x00616950 (proven; not called) with '
                              'its settings 0x011CBA7C, 0x011CBC70, 0x011CBD68 (value +4)'],
-                       live='pending: see docs/history/livecheck-nt-gameplay.md')
+                       live=live_status(*LIVE_KEYS['reputation']))
 
     @staticmethod
     def _rank(value, maximum, thresholds):
@@ -366,7 +382,7 @@ class GameplayTools(EngineAITools):
                        uses=['TESDataHandler 0x011C3F2C challenge list +0x98 (CommonLibNV TESDataHandler.h)',
                              'TESChallenge data +0x54 (type, threshold, flags, interval), progress +0x6C, flags +0x70 '
                              '(CommonLibNV TESChallenge.h; TESChallenge::GetCompleted 0x005A6150 proven)'],
-                       live='pending: see docs/history/livecheck-nt-gameplay.md')
+                       live=live_status(*LIVE_KEYS['challenges']))
 
     def stats(self, name=None, limit=100, offset=0):
         self.live.in_game()
@@ -388,7 +404,7 @@ class GameplayTools(EngineAITools):
                        **page(rows, limit=limit, offset=offset),
                        uses=['MiscStatManager table 0x011C6D50 (decomp miscstats.cpp AddMiscStat 0x004D5E10)',
                              'misc stat names 0x01189280 (FindMiscStatIndex 0x004D5EB0, probable)'],
-                       live='pending: see docs/history/livecheck-nt-gameplay.md')
+                       live=live_status(*LIVE_KEYS['stats']))
 
     # ================================================================== fnv_reaction crimes
     def crimes(self, actor=None, limit=50, offset=0):
@@ -446,7 +462,7 @@ class GameplayTools(EngineAITools):
                   '+0x10, stolen +0x14, count +0x18, witnesses +0x1C, owner +0x24, number +0x28, guards responding '
                   '+0x2C, enemy factions +0x38); decomp Crime::IsActorInList 0x009EB9A0 uses the list at +0x1C',
                   'FindCrime 0x00972570 (decomp name only) is not called'],
-            live='pending: see docs/history/livecheck-nt-gameplay.md')
+            live=live_status(*LIVE_KEYS['crimes']))
         if focus:
             out['actorCrimeList'] = angry
         return out
@@ -541,7 +557,7 @@ class GameplayTools(EngineAITools):
             **page(rows, limit=limit),
             uses=['CombatPlanner ExpandNode 0x009950C0 (class proven, decomp name; hooked, never called)',
                   'plan node: cost +0x00, user data +0x08 (decomp combatplanner.cpp)'],
-            live='pending: see docs/history/livecheck-nt-gameplay.md')
+            live=live_status(*LIVE_KEYS['combat_plan']))
         if focus:
             out['currentPlan'] = state
         return out
@@ -631,7 +647,7 @@ class GameplayTools(EngineAITools):
                   'damage +0x10 (CommonLibNV CombatThreat.h)', 'CombatGroup strategy +0x28 (type +4), forced +0x2C, '
                   'strength +0xC0/+0xC8, fleeing +0x14C (CommonLibNV CombatGroup.h)',
                   'NiTMap: hash size +4, table +8, count +0x0C; items {next, key, value}'],
-            live='pending: see docs/history/livecheck-nt-gameplay.md')
+            live=live_status(*LIVE_KEYS['combat_threat']))
 
     def _map_items(self, m, limit):
         """(key, value) pairs of a NiTMap at m."""
@@ -684,7 +700,7 @@ class GameplayTools(EngineAITools):
                       uses=['bark queue 0x011E0098 (decomp followerbarks.cpp BarkPlaybackEntry::UpdateBarks 0x008D5BC0)',
                             'bark entry {speaker, type, two tick deadlines} (CommonLibNV FollowerBarkEntry.h)',
                             'PlayerCharacter teammates +0x5FC, count +0xD68 (CommonLibNV PlayerCharacter.h)'],
-                      live='pending: see docs/history/livecheck-nt-gameplay.md')
+                      live=live_status(*LIVE_KEYS['barks']))
         out['trigger'] = None
         out['triggerReason'] = ('No test trigger: FollowerBarkEntry::Trigger 0x008D6050 is only probable and its '
                                 'callers queue and later delete the entry it runs on, so a bridge-made entry is not '
@@ -748,7 +764,7 @@ class GameplayTools(EngineAITools):
                   '(decomp processlists_ProcessArray.h; fnv_memory reads the same ranges)',
                   'alive actor list +0x80 (decomp ProcessLists::GetAliveActorList 0x0096E290)',
                   'MobileObject process +0x68, BaseProcess level +0x28 (fnv_facts, checked)'],
-            live='pending: see docs/history/livecheck-nt-gameplay.md')
+            live=live_status(*LIVE_KEYS['census']))
         if ref:
             out['ref'] = out_ref
         return out
@@ -793,4 +809,4 @@ class GameplayTools(EngineAITools):
                              'weapon +0x40 (CommonLibNV VATS.h)',
                              'VATS_COMMAND 0x28 bytes: action +0, success +4, target +0x0C, limb actor value +0x10, '
                              'damage +0x18/+0x1C, action points +0x20 (CommonLibNV VATS_COMMAND.h; decomp size 40)'],
-                       live='pending: see docs/history/livecheck-nt-gameplay.md')
+                       live=live_status(*LIVE_KEYS['vats_queue']))

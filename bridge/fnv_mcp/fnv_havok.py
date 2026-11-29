@@ -174,7 +174,7 @@ class HavokTools:
                                              'Next: pass both, for example ref="crosshair" target="player".')
         sides = []
         for spec in (ref, target):
-            r = resolve_ref(self.live, spec)
+            r = resolve_ref(self.live, spec, reference=True)
             hkp, why = self._body(r)
             if not hkp:
                 kind = self.live.reads([(r['ptr'] + 4, 1)])[0]
@@ -270,14 +270,25 @@ class HavokTools:
 
     # ---------------------------------------------------------------- world (R35)
     def _cell_world(self, ref):
-        r = resolve_ref(self.live, ref or 'player')
+        # only a placed reference has a parent cell at +0x40: +0x40 of a cell or a base form is other data, and
+        # GetbhkWorld on it is an access violation (final review I2)
+        r = resolve_ref(self.live, ref or 'player', reference=True)
         cell = self._u32(r['ptr'] + 0x40)
         if not cell:
             raise ConvError('NO_CELL', '%s is in no cell. Next: call it on a loaded reference, or on the player.'
                             % r['formId'])
-        out = self.live.engine_call('0x%08X' % GET_BHK_WORLD, '0x%08X' % cell, [], 'int', 'thiscall', True)
+        if not self._is_cell(cell):
+            raise ConvError('NO_CELL', '%s: its parent cell pointer 0x%08X is not a TESObjectCELL (form type 0x39), '
+                            'so GetbhkWorld was not called. Next: call it on a loaded reference, or on the player.'
+                            % (r['formId'], cell))
+        out = self.live.engine_call('0x%08X' % GET_BHK_WORLD, '0x%08X' % cell, [], 'int', 'thiscall', True,
+                                    guard=True)
         bhk = int(out.get('eax') or '0', 16)
         return r, cell, bhk
+
+    def _is_cell(self, ptr):
+        """True when ptr is a TESObjectCELL (form type 0x39), as fnv_navmesh._cell checks."""
+        return bool(ptr) and (self.live.form_ids([ptr])[0] or {}).get('formType') == 0x39
 
     def world(self, ref=None, wait=0.3):
         self.live.ready()
@@ -353,12 +364,14 @@ class HavokTools:
                 raise ConvError('BAD_ARGUMENTS', 'position is [x, y, z] (numbers). Next: pass three numbers.')
             point = [float(v) for v in position]
         if ref is not None:
-            r = resolve_ref(self.live, ref)
+            r = resolve_ref(self.live, ref, reference=True)        # +0x30 and +0x40 hold only on a reference
             raw = self.live.reads([(r['ptr'] + 0x30, 12), (r['ptr'] + 0x40, 4), (r['ptr'] + 0x64, 4),
                                    (r['ptr'] + 4, 1)])
             if position is None:
                 point = list(struct.unpack('<3f', raw[0]))
             cell = struct.unpack('<I', raw[1])[0]
+            if cell and not self._is_cell(cell):
+                cell = 0            # not a TESObjectCELL: the engine finds the cell from the point (review I2)
             loaded = struct.unpack('<I', raw[2])[0]
             out['ref'] = r['formId']
             if loaded:
@@ -385,7 +398,7 @@ class HavokTools:
         pos_ptr = (r['ptr'] + 0x30) if position is None else self._scratch(struct.pack('<3f', *point))
         call = self.live.engine_call('0x%08X' % GET_WATER_HEIGHT, '0x%08X' % tes,
                                      [{'type': 'int', 'value': pos_ptr}, {'type': 'int', 'value': cell}], 'float',
-                                     'thiscall', True)
+                                     'thiscall', True, guard=True)
         height = call.get('result')
         has_surface = height is not None and height > NO_WATER
         if cell:
@@ -424,7 +437,7 @@ class HavokTools:
         self.live.ready()
         if not ref:
             raise ConvError('BAD_ARGUMENTS', 'ragdoll needs ref (an actor). Next: pass ref="player" or an NPC.')
-        r = resolve_ref(self.live, ref)
+        r = resolve_ref(self.live, ref, reference=True)
         kind = self.live.reads([(r['ptr'] + 4, 1)])[0]
         if not kind or kind[0] not in getattr(self.live, 'ACTOR_TYPES', (59, 60)):
             raise ConvError('NOT_AN_ACTOR', '%s is not an actor: only actors have a ragdoll. Next: call fnv_physics '

@@ -572,5 +572,34 @@ class BarkTests(Base):
         self.assertEqual(self.agent.link.calls, [])
 
 
+
+class LiveStatusTests(Base):
+    """Final review M2: answers read their live status from the facts, so settled facts no longer say pending."""
+
+    def test_every_live_key_is_a_gameplay_fact(self):
+        from fnv_mcp.fnv_facts import FACTS, GAMEPLAY_FACTS
+        for action, keys in g.LIVE_KEYS.items():
+            for key in keys:
+                self.assertIn(key, GAMEPLAY_FACTS, action)
+                self.assertIn(key, FACTS, action)
+
+    def test_an_answer_no_longer_says_pending(self):
+        out = self.t.vats_queue()
+        self.assertNotIn('pending', out['live'])
+        self.assertTrue(out['live'].startswith('checked live'), out['live'])
+        self.assertIn('VATS.singleton', out['live'])
+
+    def test_live_status_follows_the_facts(self):
+        from fnv_mcp import fnv_facts
+        from unittest import mock
+        facts = {'A': {'live': 'checked 2026-11-30: ok'}, 'B': {'live': 'partly 2026-11-30: half'},
+                 'C': {'live': 'pending'}}
+        with mock.patch.dict(fnv_facts.FACTS, facts):
+            self.assertEqual(fnv_facts.live_status('A'), 'checked live (fnv_facts: A)')
+            self.assertEqual(fnv_facts.live_status('A', 'B'), 'checked live; partly for B (fnv_facts: A, B)')
+            self.assertEqual(fnv_facts.live_status('A', 'C'), 'pending for C; the rest checked live (fnv_facts: A, C)')
+            self.assertTrue(fnv_facts.live_status('not a fact').startswith('pending for not a fact'))
+
+
 if __name__ == '__main__':
     unittest.main()

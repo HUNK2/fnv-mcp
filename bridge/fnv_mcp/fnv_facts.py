@@ -992,3 +992,24 @@ DETERMINISM_FACTS = {
                                             '430 calls a frame) added 0.058-0.070 ms a frame to the script '
                                             'subsystems, 0.13-0.16 us a call: under the 2 us bound'},
 }
+
+FACTS.update(DETERMINISM_FACTS)     # final review M1: fnv_guide engine reads FACTS (TESObjectREFR.position: same offset)
+
+
+def live_status(*keys):
+    """The `live` line of a tool answer, read from FACTS: an answer never says pending for a fact the live check
+    settled, and says pending again for one that is not (final review M2). A key not in FACTS counts as pending."""
+    pending, partly = [], []
+    for key in keys:
+        live = str((FACTS.get(key) or {}).get('live') or 'pending').strip().lower()
+        if live.startswith('pending'):
+            pending.append(key)
+        elif 'partly' in live[:25]:
+            partly.append(key)
+    if pending:
+        text = 'pending for %s' % ', '.join(pending)
+        if len(pending) < len(keys):
+            text += '; the rest checked live'
+    else:
+        text = 'checked live' + ('; partly for %s' % ', '.join(partly) if partly else '')
+    return text + ' (fnv_facts: %s)' % ', '.join(keys)

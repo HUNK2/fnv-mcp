@@ -508,5 +508,16 @@ class WarningsAndRender(unittest.TestCase):
         self.assertEqual(call[2:], ('vg', '70000', '0', '1'))
 
 
+
+class ObstaclesGate(unittest.TestCase):
+    def test_obstacles_with_allow_unproven_is_act(self):
+        # final review I3: the unproven GetInstance call needs engine_control full; plain obstacles reads
+        from fnv_mcp.fnv_live_tools import MUTATING_ACTIONS, gated_kind
+        self.assertIn('obstacles_engine', MUTATING_ACTIONS['fnv_pathing'])
+        self.assertNotIn('obstacles', MUTATING_ACTIONS['fnv_pathing'])
+        self.assertEqual(gated_kind('fnv_pathing', 'obstacles_engine', 'read'), 'act')
+        self.assertEqual(gated_kind('fnv_pathing', 'obstacles', 'read'), 'read')
+
+
 if __name__ == '__main__':
     unittest.main()

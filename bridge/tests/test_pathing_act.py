@@ -12,11 +12,14 @@ from mcp import Client  # noqa: E402
 
 import project_fixture  # noqa: E402
 from fnv_mcp import fnv_pathact as pa  # noqa: E402
+from fnv_mcp.fnv_conv import ConvError  # noqa: E402
 from fnv_mcp.server import make_server  # noqa: E402
 from fnv_mcp.fnv_facts import PATH_ACT_FACTS  # noqa: E402
 from fnv_mcp.fnv_live_tools import MUTATING_ACTIONS, FNV_LIVE_TOOLS, gated_kind  # noqa: E402
 
 ACTOR, MOVER, CELL, WORLD, DOOR, BUF = 0x1000, 0x2000, 0x3000, 0x4000, 0x5000, 0x9000
+STAT = 0x7000                                   # a base form (STAT, form type 32)
+FORM_TYPES = {ACTOR + 4: 59, DOOR + 4: 58, STAT + 4: 32}
 FREQ = 1_000_000
 
 
@@ -75,6 +78,8 @@ class FakeAI:
                 pass
 
             def resolve(self, spec):
+                if spec == 'stat':
+                    return {'ptr': STAT, 'formId': '0000057A'}
                 return {'ptr': DOOR, 'formId': '0000D00R'} if spec == 'door' else {'ptr': ACTOR, 'formId': '0000AAAA'}
 
             def u32s(self, addrs):
@@ -87,6 +92,8 @@ class FakeAI:
                         out.append((ai.strings[a] + bytes(n))[:n])
                     elif a == CELL + 0x24:
                         out.append(bytes([flags]))
+                    elif a in FORM_TYPES:
+                        out.append(bytes([FORM_TYPES[a]]))
                     elif a == ACTOR + 0x30:
                         if ai.walk:
                             ai.pos = list(ai.walk.pop(0))
@@ -502,6 +509,66 @@ class RouteTests(unittest.TestCase):
             tools(ai).route('door')
         self.assertEqual(e.exception.code, 'ROUTE_UNSAFE')
         self.assertFalse([c for c in ai.calls if c[0] == 'console'])
+
+    def test_a_failed_unhook_is_retried(self):
+        ai = FakeAI(console_out=PRINTS_OK)
+        real, tries = ai._unhook, []
+
+        def flaky(h):
+            tries.append(h['label'])
+            return real(h) if len(tries) > 1 else False
+        ai._unhook = flaky
+        tools(ai).route('door')
+        self.assertEqual(tries, [pa.ROUTE_PRINT_LABEL] * 2)
+        self.assertEqual(ai.installed, {})
+
+    def test_an_unhook_that_fails_twice_says_console_is_silenced(self):
+        # final review I4: the skip hook on PrintToConsole left behind silences every console line in the game
+        ai = FakeAI(console_out=PRINTS_OK)
+        real = ai._unhook
+        ai._unhook = lambda h: False
+        t = tools(ai)
+        with self.assertRaises(ConvError) as e:
+            t.route('door')
+        self.assertEqual(e.exception.code, 'HOOK_LEFT')
+        self.assertIn('silenced', str(e.exception))
+        self.assertIn('Next: fnv_hooks action=remove hook_id=1', str(e.exception))
+        self.assertEqual(e.exception.evidence['hooksLeft'], [pa.ROUTE_PRINT_LABEL])
+        # the next route call does not install a second hook while the first stays
+        with self.assertRaises(ConvError) as e:
+            t.route('door')
+        self.assertEqual(e.exception.code, 'HOOK_LEFT')
+        self.assertIn('hook_id=1', str(e.exception))
+        self.assertEqual(len(ai.hooked), 1)
+        self.assertEqual(len([c for c in ai.calls if c[0] == 'console']), 1)
+        # once removal works, the next call removes the leftover first and runs
+        ai._unhook = real
+        out = t.route('door')
+        self.assertIn('reachable', out['verdict'])
+        self.assertEqual(len(ai.hooked), 2)
+        self.assertEqual(ai.installed, {})
+
+    def test_a_route_hook_not_left_by_this_tool_is_not_doubled(self):
+        ai = FakeAI(console_out=PRINTS_OK)
+        ai.installed[pa.ROUTE_PRINT_LABEL] = {'id': 9, 'label': pa.ROUTE_PRINT_LABEL}
+        with self.assertRaises(ConvError) as e:
+            tools(ai).route('door')
+        self.assertEqual(e.exception.code, 'HOOK_LEFT')
+        self.assertIn('hook_id=9', str(e.exception))
+        self.assertEqual(ai.hooked, [])
+        self.assertEqual(ai.unhooked, [])        # another call's hook is not removed
+
+    def test_route_and_goto_refuse_a_base_form(self):
+        # final review I1: a base form passed as the goal reached SetPathfindingGoal and the console command
+        for call in (lambda t: t.goto('npc', to='stat'), lambda t: t.route('stat'),
+                     lambda t: t.compare('npc', to='stat', seconds=1)):
+            ai = FakeAI(console_out=PRINTS_OK)
+            with self.assertRaises(ConvError) as e:
+                call(tools(ai))
+            self.assertEqual(e.exception.code, 'NOT_A_REFERENCE')
+            self.assertIn('Next:', str(e.exception))
+            self.assertFalse([c for c in ai.calls if c[0] in ('call', 'console')])
+            self.assertEqual(ai.hooked, [])
 
     def test_route_verdicts(self):
         self.assertIn('No door path', tools(FakeAI(console_out=[('No Path found.', [])])).route('door')['verdict'])

@@ -36,7 +36,11 @@ class FakeLive:
 
     def __init__(self, memory, refs, classes=None):
         self.memory, self.refs, self.classes = memory, refs, classes or {}
+        for ptr in refs.values():           # placed references (REFR 58) unless the test says otherwise
+            if memory.get(ptr + 4, 1) == b'\0':
+                memory.put(ptr + 4, bytes([58]))
         self.calls = []
+        self.guards = []
         self.next_scratch = 0x90000
         self.on_call = {}
         self.allocations = 0
@@ -67,7 +71,8 @@ class FakeLive:
         return {p: {'class': self.classes.get(p)} for p in ptrs if p}
 
     def form_ids(self, ptrs):
-        return [{'formId': '0x%08X' % p, 'ptr': '0x%08X' % p} if p else None for p in ptrs]
+        return [{'formId': '0x%08X' % p, 'ptr': '0x%08X' % p, 'formType': self.memory.get(p + 4, 1)[0]} if p else None
+                for p in ptrs]
 
     def scratch(self, data):
         self.allocations += 1
@@ -75,9 +80,10 @@ class FakeLive:
         self.memory.put(address, data)
         return address
 
-    def engine_call(self, address, this, args, ret, conv, allow):
+    def engine_call(self, address, this, args, ret, conv, allow, guard=False):
         a = int(address, 16)
         self.calls.append((a, this, [x['value'] for x in args], conv))
+        self.guards.append(guard)
         return self.on_call[a](this, [x['value'] for x in args])
 
 
@@ -284,6 +290,7 @@ class WorldTests(unittest.TestCase):
     def make(self, cls=SteppingLive):
         m = Memory()
         m.put(PLAYER + 0x40, u32(CELL))
+        m.put(CELL + 4, bytes([0x39]))                   # a TESObjectCELL
         m.put(BHKW + 0x08, u32(HKPW))
         m.put(BHKW + 0x15, b'\x01')
         m.put(HKPW + 0x08, u32(SIM))
@@ -321,6 +328,33 @@ class WorldTests(unittest.TestCase):
         out = HavokTools(live).world(wait=0)
         self.assertIsNone(out['world'])
 
+    def test_the_proven_call_runs_guarded(self):
+        live = self.make()
+        HavokTools(live).world(wait=0)
+        self.assertEqual(live.guards, [True])           # final review I2
+
+    def test_a_base_form_or_a_cell_is_refused_before_the_call(self):
+        # final review I2: world ref=<a cell> read +0x40 of the cell and called GetbhkWorld on it
+        live = self.make()
+        live.refs['cell'] = CELL
+        live.refs['stat'] = 0x26000
+        live.memory.put(0x26000 + 4, bytes([32]))       # a STAT base form
+        for spec in ('cell', 'stat'):
+            with self.assertRaises(ConvError) as e:
+                HavokTools(live).world(spec, wait=0)
+            self.assertEqual(e.exception.code, 'NOT_A_REFERENCE')
+            self.assertIn('Next:', str(e.exception))
+        self.assertEqual(live.calls, [])
+
+    def test_a_parent_cell_that_is_not_a_cell_is_refused(self):
+        live = self.make()
+        live.memory.put(CELL + 4, bytes([0x2A]))
+        with self.assertRaises(ConvError) as e:
+            HavokTools(live).world(wait=0)
+        self.assertEqual(e.exception.code, 'NO_CELL')
+        self.assertIn('Next:', str(e.exception))
+        self.assertEqual(live.calls, [])
+
 
 # ------------------------------------------------------------------ water
 TES, ROCK = 0x23000, 0x24000
@@ -331,6 +365,7 @@ class WaterTests(unittest.TestCase):
         m.put(PLAYER + 4, bytes([60]))
         m.put(PLAYER + 0x30, struct.pack('<3f', 10, 20, 30))
         m.put(PLAYER + 0x40, u32(CELL))
+        m.put(CELL + 4, bytes([0x39]))
         m.put(PLAYER + 0x64, u32(0x1E000))
         m.put(0x1E000 + 4, struct.pack('<if', 1, 50.0))
         m.put(PLAYER + 0x14D, b'\x00')                   # IsSwimming's byte reads 0 for the player (live)
@@ -417,6 +452,24 @@ class WaterTests(unittest.TestCase):
                     'isSwimmingFlag'):
             self.assertIn(key, out)
             self.assertIsNone(out[key])
+
+    def test_water_is_guarded_and_refuses_a_base_form(self):
+        live = self.make(50.0)
+        HavokTools(live).water('player')
+        self.assertEqual(live.guards, [True])           # final review I2
+        live.refs['stat'] = 0x26000
+        live.memory.put(0x26000 + 4, bytes([32]))
+        with self.assertRaises(ConvError) as e:
+            HavokTools(live).water('stat')
+        self.assertEqual(e.exception.code, 'NOT_A_REFERENCE')
+        self.assertEqual(len(live.calls), 1)
+
+    def test_water_passes_no_cell_that_fails_the_check(self):
+        live = self.make(50.0)
+        live.memory.put(CELL + 4, bytes([0x2A]))
+        out = HavokTools(live).water('player')
+        self.assertEqual(live.calls[0][2], [PLAYER + 0x30, 0])       # the engine finds the cell itself
+        self.assertIsNone(out['cell'])
 
     def test_needs_a_point(self):
         with self.assertRaises(ConvError):
@@ -512,10 +565,22 @@ class RagdollTests(unittest.TestCase):
 
     def test_not_an_actor(self):
         live = self.make()
-        live.memory.put(NPC + 4, bytes([31]))
+        live.memory.put(NPC + 4, bytes([58]))           # a placed REFR, not an actor
         with self.assertRaises(ConvError) as e:
             HavokTools(live).ragdoll('npc')
         self.assertEqual(e.exception.code, 'NOT_AN_ACTOR')
+        live.memory.put(NPC + 4, bytes([31]))           # a base form: refused as one (final review I2)
+        with self.assertRaises(ConvError) as e:
+            HavokTools(live).ragdoll('npc')
+        self.assertEqual(e.exception.code, 'NOT_A_REFERENCE')
+
+    def test_collide_refuses_a_base_form(self):
+        live = CollideTests().make()
+        live.memory.put(B + 4, bytes([32]))
+        with self.assertRaises(ConvError) as e:
+            HavokTools(live).collide('a', 'b', allow_unproven=True)
+        self.assertEqual(e.exception.code, 'NOT_A_REFERENCE')
+        self.assertEqual(live.calls, [])
 
     def test_bethesda_subclass_names_and_cone_without_minimum(self):
         # live 2026-11-30: RTTI names the game's subclasses ahkpMalleableConstraintData, and a cone atom's min is
@@ -566,6 +631,20 @@ class DispatchTests(unittest.TestCase):
             PhysicsTools(FakeLive(Memory(), {})).run('nope', ref='x')
         self.assertIn('ragdoll', str(e.exception))
 
+
+
+class EngineCallGuardTests(unittest.TestCase):
+    """Final review I2: LiveService.engine_call(guard=True) runs a proven function under the companion's guard."""
+
+    def test_guard_wire(self):
+        from fakes import FakeLive as SharedFakeLive
+        with SharedFakeLive(engine_control='full') as fake:
+            fake.live.ready = lambda: None
+            fake.live._signature = lambda f: (0x004543C0, {'status': 'proven', 'name': 'TESObjectCELL::GetbhkWorld'},
+                                              'int __thiscall f()', None)
+            fake.live.engine_call('0x004543C0', '0x00001000', [], 'int', 'thiscall', True)
+            fake.live.engine_call('0x004543C0', '0x00001000', [], 'int', 'thiscall', True, guard=True)
+            self.assertEqual([c[1] for c in fake.link.calls[-2:]], ['i', 'ig'])
 
 
 class CollideGateTests(GateFixture, unittest.IsolatedAsyncioTestCase):

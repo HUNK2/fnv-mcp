@@ -14,8 +14,8 @@ fnv_visibility fade: a reference's BSFadeNode fade state against the engine's fa
 fnv_menu       bindings: what drives a tile trait (its action list: constants and the traits it copies), which
                traits read it (the reaction map), and the fades running on it.
 
-Every address, offset and layout is in fnv_facts.RENDER_STATE_FACTS with its proof status; all are live: pending
-until bridge/docs/history/livecheck-nt-render.md is run.
+Every address, offset and layout is in fnv_facts.RENDER_STATE_FACTS with its proof status and live status (checked
+live 2026-11-30, bridge/docs/history/livecheck-nt-render.md); the answers' reasons read it from those facts.
 """
 import math
 import struct
@@ -24,6 +24,7 @@ import time
 from collections import Counter
 
 from .fnv_conv import ConvError, page, verdict
+from .fnv_facts import live_status
 from .fnv_deep import RING
 from . import fnv_link
 from .fnv_link import word
@@ -263,8 +264,8 @@ class RenderStateTools:
                                                         round(blend * 100))
         return verdict(text + '.',
                        'The Sky singleton (Sky::pInstance 0x011CCB78) read with the decomp layout (sky_SkyMatch.h); '
-                       'weather blend is m_fWeatherBlend +0xF4 (1 = the current weather fully in). Offsets are '
-                       'live: pending (livecheck-nt-render.md).',
+                       'weather blend is m_fWeatherBlend +0xF4 (1 = the current weather fully in). Offsets: %s.'
+                       % live_status('Sky.pInstance', 'Sky.weather', 'Sky.blend', 'Sky.mode'),
                        sky=_hex(sky), mode=mode_name,
                        weather={'current': names.get(region), 'previous': names.get(previous) if previous else None,
                                 'queued': names.get(queued) if queued else None,
@@ -375,7 +376,9 @@ class RenderStateTools:
                                                   strongest['modifier'].get('formId'), strongest['strength'])
         return verdict(text + '.',
                        'The live modifier instances (TES +0x6C, the list SaveImageSpaceModifierInstances walks) and '
-                       "ImageSpaceManager's effect array and blended values (decomp layouts, live: pending).",
+                       "ImageSpaceManager's effect array and blended values (decomp layouts: %s)."
+                       % live_status('TES.imageSpaceInstances', 'ImageSpaceModifierInstance.layout',
+                                     'ImageSpaceModifierInstance.time', 'ImageSpaceManager.instance'),
                        instances=rows, effects=effects, activeEffects=None,
                        activeEffectsReason=('ImageSpaceEffect::IsActive is virtual (slot +0x18) and each effect '
                                             'overrides it with its own test (settings globals, parameters), so '
@@ -486,8 +489,9 @@ class RenderStateTools:
                        "The world's shadow scene node lights (+0xB4); each scene light's lit-geometry list (+0xE0, "
                        'filled by ShadowSceneLight::AddGeometry 0x00B9F480) tells whether it lights the '
                        "reference's geometry; shadow flag +0xEC as AppendLightStats 0x00B5C7D0 counts it. Decomp "
-                       'layouts, live: pending. The lit-geometry lists are walked only with ref (at most %d '
-                       'nodes each; lightsRef is null when a capped list did not hold it).' % LIT_GEOMETRY_MAX,
+                       'layouts, %s. The lit-geometry lists are walked only with ref (at most %d '
+                       'nodes each; lightsRef is null when a capped list did not hold it).'
+                       % (live_status('ShadowSceneLight.litGeometry', 'ShadowSceneNode.fog'), LIT_GEOMETRY_MAX),
                        lights=page(rows, limit, offset), lightsWalkCapped=lights_capped, shadowCasters=len(casters), fog=fog, lightAtRef=point, lightAtRefReason=point_reason,
                        uses=['ShadowSceneNode *0x011F91C8 +0xB4 lights, +0x134 BSFogProperty (+0x2C start, +0x30 '
                              'end, +0x54 color, +0x60 alpha)', 'ShadowSceneLight +0xE0 lit geometry, +0xEC shadow, '
@@ -600,7 +604,9 @@ class RenderStateTools:
                     % (since, _r(current), _r(distance, 0), _r(predicted)))
         return {'_verdict': text,
                 '_reason': 'The fade node state against the engine rule (predicted fade %s: %s). Decomp layouts, '
-                           'live: pending.' % (_r(predicted), why),
+                           '%s.' % (_r(predicted), why, live_status(
+                               'BSFadeNode.layout', 'BSFadeNode.IsVisible', 'BSFadeNode.globals', 'NiCamera.lodAdjust',
+                               'BSFadeNode.fadeRule', 'BSFadeNode.visibleThreshold')),
                 'node': {'ptr': _hex(root), 'class': cls}, 'distance': _r(distance, 1), 'visibleNow': visible_now,
                 'predictedFade': _r(predicted), 'fade': fade, 'engine': engine, 'uses': uses}
 
@@ -1012,7 +1018,7 @@ class RenderStateTools:
         return verdict(text,
                        "Each trait value's action list (Tile::Value +0x10: copy/add/... with a constant or another "
                        "trait), the traits that read it (the reaction map 0x011F3358) and running fades (0x011F3348). "
-                       'Decomp layouts, live: pending.',
+                       'Decomp layouts, %s.' % live_status('Tile.Value.actions', 'Tile.reactionMap', 'Tile.fadeList'),
                        menu=menu, tile={'path': full, 'class': cls, 'ptr': _hex(tile), 'otherMatches': max(0, matches - 1)},
                        bindings=rows, template=None,
                        templateReason=('A built tile keeps no link to its XML file or template: templates are looked '

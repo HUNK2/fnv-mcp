@@ -791,5 +791,17 @@ class SettledRefusalThroughServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('settled takes frames', sc['error']['message'])
 
 
+
+class FactsMergedTests(unittest.TestCase):
+    def test_every_task_block_is_in_facts(self):
+        # final review M1: DETERMINISM_FACTS was not merged, so fnv_guide engine could not find its entries
+        from fnv_mcp import fnv_facts
+        blocks = [n for n in dir(fnv_facts) if n.endswith('_FACTS') and isinstance(getattr(fnv_facts, n), dict)]
+        self.assertIn('DETERMINISM_FACTS', blocks)
+        for name in blocks:
+            missing = [k for k in getattr(fnv_facts, name) if k not in fnv_facts.FACTS]
+            self.assertEqual(missing, [], name)
+
+
 if __name__ == '__main__':
     unittest.main()

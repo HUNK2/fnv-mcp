@@ -740,5 +740,25 @@ class BindingsTests(unittest.TestCase):
         self.assertEqual(e.exception.code, 'NOT_FOUND')
 
 
+
+class LiveStatusTextTests(unittest.TestCase):
+    """Final review M2: no reason says "live: pending" for the settled render facts; the keys it reads exist."""
+
+    def test_reasons_read_the_facts(self):
+        import re
+        from fnv_mcp import fnv_render_state
+        from fnv_mcp.fnv_facts import FACTS, live_status
+        src = Path(fnv_render_state.__file__).read_text(encoding='utf-8')
+        self.assertNotIn('live: pending', src)
+        calls = re.findall(r'live_status\(([^)]*)\)', src)
+        self.assertGreaterEqual(len(calls), 5)
+        for call in calls:
+            keys = re.findall(r"'([^']+)'", call)
+            self.assertTrue(keys, call)
+            for key in keys:
+                self.assertIn(key, FACTS)
+            self.assertNotIn('pending', live_status(*keys))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -8,8 +8,8 @@
   fnv_form action=pending           read  the change flags the running game holds for a form, by name
   fnv_form_live_diff plugin=        read  every record of a plugin against memory, worst first
 
-Every address, offset and rule is in fnv_facts.FACTS with its proof status; all are live: pending until the check
-list docs/history/livecheck-nt-saves-cells.md has been run.
+Every address, offset and rule is in fnv_facts.FACTS with its proof status and live status (checked live
+2026-11-30 by docs/history/livecheck-nt-saves-cells.md).
 """
 import struct
 

@@ -12,8 +12,8 @@
            actor walked: deviation, arrival, repaths.
 - queue    v1 is a histogram of path build times taken from record (the PathManagerImpl queue layout is not read).
 
-Every address and offset used here is in fnv_facts.PATH_ACT_FACTS with its proof status; none is checked in game
-yet (live: pending, docs/history/livecheck-nt-path-act.md).
+Every address and offset used here is in fnv_facts.PATH_ACT_FACTS with its proof status and live status (checked
+live 2026-11-30, docs/history/livecheck-nt-path-act.md).
 """
 import math
 import re
@@ -197,11 +197,18 @@ def parse_route(lines):
     return out
 
 
+def _silenced(hook_id, what):
+    return ('%s, so all console output in the game is silenced: PrintToConsole 0x00703C00 is skipped while it stays '
+            '(fnv_console, fnv_run_script and every console line print nothing). Next: fnv_hooks action=remove '
+            'hook_id=%s restores console output; then call route again.' % (what, hook_id))
+
+
 class PathActTools:
     def __init__(self, engine_ai, sleep=time.sleep, clock=time.monotonic):
         self.ai = engine_ai
         self.sleep = sleep
         self.clock = clock
+        self._route_left = set()        # ids of route print hooks a failed unhook left on PrintToConsole (review I4)
 
     @property
     def agent(self):
@@ -259,7 +266,7 @@ class PathActTools:
             raise ValueError('radius is 0 (the package default) or more')
         goal_ref = None
         if to is not None:
-            goal_ref = resolve_ref(self.live, to)
+            goal_ref = resolve_ref(self.live, to, reference=True)      # a base form would reach the mover (review I1)
             gp = self._pos(goal_ref['ptr'])
             goal = {'ref': goal_ref.get('formId'), 'position': [_r(v) for v in gp] if gp else None}
             args = (goal_ref['ptr'], _fw(rad), 0)
@@ -653,7 +660,7 @@ class PathActTools:
         self.live.in_game()
         if to is None:
             raise ValueError('route needs to: the goal reference (the route starts at the player)')
-        goal = resolve_ref(self.live, to)
+        goal = resolve_ref(self.live, to, reference=True)      # the console op takes base forms too (review I1)
         line = 'CalcLowPathToPoint 0 0 0'
         self.live.changing('pathing route')
         printed = self._run_route_command(line, goal['ptr'])
@@ -698,7 +705,12 @@ class PathActTools:
         game's own formatter would read a stack word as a string pointer and can fault. With the hook the game
         never formats: each call is recorded (format pointer, 7 argument words, and 24 bytes of the 4th argument,
         the door flags string that is a stack buffer gone after the command), then skipped (cdecl: nothing to
-        pop). Strings are read afterwards with the companion's checked reads. No hook, no run."""
+        pop). Strings are read afterwards with the companion's checked reads. No hook, no run.
+
+        The hook skips PrintToConsole for the whole game, so a failed removal is retried once, and if it still
+        fails the call ends with HOOK_LEFT naming the fnv_hooks call that restores console output. The next route
+        call removes a hook it left first, and never installs a second one (final review I4)."""
+        self._clear_route_left()
         try:
             h = self.ai._hook(PRINT_TO_CONSOLE, ROUTE_PRINT_LABEL, 8, snap=(SEL_ARG[3], 24))
         except Exception as e:  # noqa: BLE001 - never run the command with the game's formatter live
@@ -715,9 +727,28 @@ class PathActTools:
             self.live.console(line, goal_ptr)
             _, records, _ = self.agent.deep.records(h, since, limit=4096)
         finally:
-            self.ai._unhook(h)
+            if not (self.ai._unhook(h) or self.ai._unhook(h)):       # one retry
+                self._route_left.add(h['id'])
+                raise ConvError('HOOK_LEFT', _silenced(h['id'], 'The route hook could not be removed (tried twice)'),
+                                {'hooksLeft': [ROUTE_PRINT_LABEL], 'hook': h['id']})
         mine = [r for r in records if CALC_LOW_PATH <= r[5] <= CALC_LOW_PATH_END]
         return [self._format(r) for r in mine]
+
+    def _clear_route_left(self):
+        """Before a route hook goes in: remove one this tool left behind; refuse when one is still on
+        PrintToConsole (left behind, or another route call's), so a second hook is never installed."""
+        try:
+            hooks = [h for h in self.agent.deep.hooks() if h.get('label') == ROUTE_PRINT_LABEL]
+        except Exception:  # noqa: BLE001 - no list: _hook still refuses a second hook with the same label
+            return
+        for h in hooks:
+            if h['id'] in self._route_left and self.ai._unhook(h):
+                self._route_left.discard(h['id'])
+                continue
+            mine = h['id'] in self._route_left
+            raise ConvError('HOOK_LEFT', _silenced(h['id'], 'A route hook %s is still on PrintToConsole%s' % (
+                h['id'], ' (left by an earlier route call; removing it failed again)' if mine else
+                ' (another route call is running, or one was left behind)')), {'hook': h['id']})
 
     def _string(self, address, n=96):
         if not address or address < 0x10000:
@@ -779,6 +810,8 @@ class PathActTools:
             try:
                 route = self.route(to)
             except Exception as e:  # noqa: BLE001 - the door route is context; the walk still runs
+                if getattr(e, 'code', None) in ('HOOK_LEFT', 'NOT_A_REFERENCE'):
+                    raise           # console output is silenced, or the goal is a base form: never walk on
                 route = {'verdict': 'Route unavailable.', 'reason': str(e)}
         hooks = self._start(a['ptr'], a['mover'], allow_unproven)
         failed = []

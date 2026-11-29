@@ -119,6 +119,8 @@ MUTATING_CASES = {
     ('fnv_pathing', 'route'): {'action': 'route', 'to': 'player'},
     ('fnv_pathing', 'compare'): {'action': 'compare', 'actor': 'player', 'position': [0, 0, 0]},
     ('fnv_pathing', 'queue'): {'action': 'queue'},
+    # final review I3: obstacles with ref and allow_unproven calls an unproven getter (plain obstacles reads)
+    ('fnv_pathing', 'obstacles_engine'): {'action': 'obstacles', 'ref': 'player', 'allow_unproven': True},
 }
 READ_CASES = {
     'fnv_probe': {'action': 'status'},

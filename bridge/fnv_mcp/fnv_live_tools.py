@@ -73,7 +73,10 @@ MUTATING_ACTIONS = {
     # recompute hooks the detection formula and calls CalculateDetectionLevel for the call (Y3); without it a read
     'fnv_detection': {'recompute'},
     # pathing act block (task 2): goto calls SetPathfindingGoal; record/queue/compare hook; route runs a console command
-    'fnv_pathing': {'goto', 'record', 'record_start', 'record_read', 'record_stop', 'route', 'compare', 'queue'},
+    # obstacles_engine: obstacles with ref and allow_unproven calls NavMeshObstacleManager::GetInstance (unproven;
+    # final review I3); plain obstacles reads
+    'fnv_pathing': {'goto', 'record', 'record_start', 'record_read', 'record_stop', 'route', 'compare', 'queue',
+                    'obstacles_engine'},
     # calendar_set: set_hour, advance_hours or timescale given (calendar alone reads it)
     # the compile sets the console and verbose-print flags in game memory for the frame (restored) and keeps a Script
     'fnv_compile_ingame': '*',
@@ -1735,7 +1738,9 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                      # ---- end task 2 ----
                      }
             return dispatch(action, table)
-        return await invoke('fnv_pathing', run, 'read', action=action)
+        # obstacles with ref and allow_unproven calls an unproven function: act, as every other unproven call (I3)
+        engine = action == 'obstacles' and allow_unproven and ref
+        return await invoke('fnv_pathing', run, 'read', action='obstacles_engine' if engine else action)
 
     @server.tool(annotations=read)
     async def fnv_raycast(start: XyzFull | dict[str, float] | None = None,
