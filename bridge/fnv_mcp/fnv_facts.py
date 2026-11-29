@@ -34,6 +34,93 @@ FACTS = {
     'ScriptLocals.variables': {'offset': 0x0C, 'evidence': 'decomp ScriptLocals m_pVariableList (checked)'},
 }
 
+
+# Saves, scripts and cells (TOOL-BUILD-PLAN task 4: fnv_script_instances why, fnv_test_save gate, fnv_cell_grid
+# reset and stream, fnv_form pending, fnv_save_inspect check). proof: the fnvsym status of the function the fact comes
+# from (proofs/verified.csv); live: 'pending' until the check list bridge/docs/history/livecheck-nt-saves-cells.md
+# has been run in the game. Every fact here is read only, except Cmd_ResetInterior (fnv_cell_grid reset force).
+def _fact(proof, evidence, **where):
+    return {**where, 'proof': proof, 'live': 'pending', 'evidence': evidence}
+
+
+FACTS.update({
+    # fnv_script_instances why: the gates TES::RunScripts walks
+    'TES::RunScripts': _fact('proven', 'decomp tes.cpp 0x00455490: returns at once when busy or Script::GetProcessScripts '
+                             'is false; runs enabled quests, then the interior or each attached grid cell, then the player',
+                             address=0x00455490),
+    'Script::GetProcessScripts.flag': _fact('proven', 'byte read by Script::GetProcessScripts 0x005AC740 (ToggleScripts, '
+                                            'fnv_script_debug freeze)', address=0x0118C685, size=1),
+    'TESQuest.flags.enabled': _fact('proven', 'bit 0 of the quest flags byte, TESQuest::SetEnabled 0x0060C9C0',
+                                    offset=0x3C),
+    'Script.header.dataSize': _fact('proven', 'Script::Run 0x005AC1E0 returns false when header dataSize <= 4 '
+                                    '(header at +0x18, dataSize at +0x8)', offset=0x20),
+    'Script.header.isQuest': _fact('proven', 'Script::Run 0x005AC1E0: quest scripts count down the delay',
+                                   offset=0x28, size=1),
+    'Script.delayLeft': _fact('proven', 'Script::Run 0x005AC1E0: a quest script waits while this float is above 0',
+                              offset=0x38),
+    'TESObjectCELL.loadedData.scriptedRefs': _fact('proven', 'TESObjectCELL::RunScripts 0x0054C740 walks the list at '
+                                                   'loaded data (+0xC4) +0x4C', offset=0xC4, listOffset=0x4C),
+    'TESObjectCELL.RunScripts.3dOrDisabled': _fact('proven', 'TESObjectCELL::RunScripts 0x0054C740 runs a ref only '
+                                                   'when Get3D 0x0043FCD0 (renderState +0x64, node +0x14) or '
+                                                   'GetDisabled 0x00440DA0 (flag 0x800) is true', renderState=0x64,
+                                                   node=0x14),
+    'TESObjectREFR.parentCell': _fact('xNVSE layout', 'xNVSE GameObjects.h TESObjectREFR parentCell +0x40 (read; '
+                                      'GetParentCell agrees)', offset=0x40),
+    'TESObjectCELL.IsAttached': _fact('proven', 'TESObjectCELL::IsAttached 0x00450FF0: state byte +0x26 == 6; '
+                                      'TES::RunScripts runs only attached grid cells', offset=0x26),
+    'TESObjectREFR::RunScript': _fact('proven', 'decomp 0x00565870: nothing for a deleted ref (flag 0x20) or one with '
+                                      'no base (+0x20); actors with a log date, process level 0 and no 3D are '
+                                      'skipped; needs ExtraScript (0x0D, ExtraDataList::GetScript 0x00418800)',
+                                      address=0x00565870),
+    # fnv_test_save gate: TESSaveLoadGame::GetSavingAllowed 0x008616F0 (proven), condition by condition
+    'TESSaveLoadGame::GetSavingAllowed': _fact('proven', 'decomp tessaveloadgame.cpp: life state 1 or 2, under AI '
+                                               'control, start menu flag 1, then top menu and menu mode type must be '
+                                               '0 or 3', address=0x008616F0),
+    'Actor.lifeState': _fact('proven', 'Actor::GetLifeState 0x004F8960 returns the dword at +0x108', offset=0x108),
+    'PlayerCharacter.underAIControl': _fact('proven', 'PlayerCharacter::GetUnderAIControl 0x0093A740 ORs the bytes '
+                                            '+0x798..+0x79B', offset=0x798, size=4),
+    'StartMenu.flags': _fact('probable', 'StartMenu::PauseMenuIsActive 0x004A4040 (probable) tests flag 1 of the '
+                             'StartMenu singleton (IsFlagSet 0x004A4080 proven; uiFlags +0x1A8 by static assert)',
+                             address=0x011DAAC0, offset=0x1A8),
+    'InterfaceManager.enterStack': _fact('probable', 'Interface::GetTopMenuID 0x007023C0 and GetMenuModeType '
+                                         '0x00702640 (probable): when the byte at the manager +0 is set, the top '
+                                         'entry and entry 0 of the 10-entry stack at +0x114',
+                                         address=0x011D8A80, offset=0x114),
+    # fnv_cell_grid reset: TESObjectCELL::HandleExpiredReferences 0x0054DF30 (proven)
+    'TESObjectCELL::HandleExpiredReferences': _fact('proven', 'decomp tesobjectcell_iso_variant.cpp: detach 0 = no '
+                                                    'reset, 0xFFFFFFFF = forced, else hours since detach > '
+                                                    'iHoursToRespawnCell; with a zone, ShouldReset and the zone '
+                                                    'reset stamp decide', address=0x0054DF30),
+    'TESObjectCELL.extraList': _fact('proven', 'GetDetachTime 0x00546AF0 and GetEncounterZone 0x00546C20 read the '
+                                     "cell's extra list (xNVSE TESObjectCELL extraDataList +0x28)", offset=0x28),
+    'ExtraDetachTime.hours': _fact('proven', 'ExtraDataList getter 0x00421820: type 0x0B, value at +0x0C',
+                                   offset=0x0C),
+    'iHoursToRespawnCell': _fact('proven', 'TESObjectCELL::GetHoursToRespawnCell 0x00526100 reads this setting '
+                                 '(value at +4)', address=0x011CA160),
+    'TESObjectCELL.worldspace': _fact('proven', 'TESWorldSpace::GetEncounterZone 0x00458400 reads the worldspace '
+                                      'zone at +0xD0; the cell worldspace pointer is at +0xC0 (xNVSE)', offset=0xC0,
+                                      zoneOffset=0xD0),
+    'BGSEncounterZone': _fact('proven', 'ShouldReset 0x005262A0, QNeverReset 0x00526320 (+0x1E bit 0), level +0x2C '
+                              '(u16), SetDetachTime 0x00526070 (+0x20), SetAttachTime 0x005260A0 (+0x24, reset stamp '
+                              '+0x28); default zone NoZoneZone at 0x011C9520', address=0x011C9520),
+    'Cmd_ResetInterior_Execute': _fact('proven', 'decomp 0x005D24A0: SetDetachTime(-1, false) on the cell argument',
+                                       address=0x005D24A0),
+    # fnv_cell_grid stream
+    'ExteriorCellLoaderTask': _fact('class proven', 'GetDescription 0x00527DF0 prints "ExteriorCellLoaderTask for '
+                                    'cell ( %i, %i )" from the load data at +0x1C; Run 0x00527CB0 (proven); load '
+                                    'data x, y, worldspace +8, cell +0xC, loaded byte +0x10 (LoadCellData 0x00528620, '
+                                    'probable); task state +0x0C (RunQueuedTask 0x00528870, decomp name)',
+                                    offset=0x1C),
+    # fnv_form pending and fnv_save_inspect check
+    'BGSSaveLoadGame.formChanges': _fact('decomp name', 'g_BGSSaveLoadGame 0x011DDF38, m_pFormChangesMap at +0 '
+                                         '(NiTPointerMap<formID, FormChangeRecord*>: hash size +4, buckets +8, count '
+                                         '+0xC; flags at record +0); ContainsChangeFlags 0x00845720, ShouldSaveForm '
+                                         '0x0084A620 (decomp names)', address=0x011DDF38),
+    'ScriptLocals::LoadGame': _fact('proven', 'decomp 0x005A9950: reads (index, value) pairs and calls SetVariable '
+                                    'by index (bit 31 = reference), so saved values follow the index, not the name',
+                                    address=0x005A9950),
+})
+
 # The functions the tools' own watch hooks sit on (fnv_deep.WATCHES: script profile, script trace, damage log), by
 # address, so they work from a plain engine map without the fnvsym proof table (decision D2). Each was proven in the
 # fnvsym table and checked live; the hook still checks the prologue bytes against the running game before patching.
