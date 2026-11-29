@@ -865,24 +865,31 @@ PENDING = 'pending'
 DETERMINISM_FACTS = {
     # ---- the random number generator (fnv_rng draws, fnv_replay verify)
     'MersenneTwister::GetRandomUInt': {
-        'address': 0x00AA5230, 'proof': 'decomp name (not in verified.csv)', 'live': PENDING,
+        'address': 0x00AA5230, 'proof': 'decomp name (not in verified.csv)',
         'evidence': 'bscore/bsrandom.cpp: the only code that advances mti and regenerates mt[] (its mag01 table '
-                    'DAT_011ac3b0 is used nowhere else in the decomp); bound 0 returns 0 without a draw'},
+                    'DAT_011ac3b0 is used nowhere else in the decomp); bound 0 returns 0 without a draw',
+        'live': 'checked 2026-11-30: under the frame gate the index (mti) moved by exactly the counted calls over 1, '
+                '10, 60 and 120 frames; over 300-600 frames it fell 1-5 short of about 50,000 (no bound-0 call: '
+                'threads racing on the unlocked index)'},
     'MersenneTwister.mti': {'offset': 0x9C8, 'live': 'checked (fnv_rng reads and seeds it)',
                             'evidence': 'bscore/bsrandom.h: m_uiSeed, m_uiLastValue, mt[624], mti'},
     'BSRandom::QInstance': {'address': 0x00476C00, 'proof': 'proven', 'live': 'checked (fnv_rng)',
                             'evidence': 'bscore/bsrandom.inl: function-local static generator'},
     'second MersenneTwister pointer': {
-        'address': 0x011C57F8, 'proof': 'decomp only', 'live': PENDING,
+        'address': 0x011C57F8, 'proof': 'decomp only',
         'evidence': 'bscore/bsrandom.inl 0x0049FEF0: a second generator made with new MersenneTwister; it draws '
-                    'through the same 0x00AA5230 with another this'},
+                    'through the same 0x00AA5230 with another this',
+        'live': 'checked 2026-11-30: no draws come from it (every recorded draw had this = the QInstance 0x011C4180; '
+                'the object at the pointer, 0x14001F78, kept the same word at +0x9C8 over 600 frames)'},
     'RNG helpers that reach 0x00AA5230': {
-        'live': PENDING,
         'evidence': 'engine map call graph: GetRandomUInt() 0x00476BE0 (probable) calls it with bound 0xFFFFFFFF; '
                     'Float 0x00476B90 and Float0To1 0x004DFF60 (both probable) call 0x00476BE0; RandomFloat '
                     '0x00476B70, RandomFloat0To1 0x005C5420, RandomBoolean 0x004DFF00 and Bool 0x004DFF20 go through '
                     'them; BSRandom::Int 0x00944480 (proven) calls it directly, GetRandomNumberInRange 0x00944460 '
-                    'through Int. No inlined copy found'},
+                    'through Int. No inlined copy found',
+        'live': 'checked 2026-11-30: all nine were seen on the stack of counted draws; three more wrappers seen live '
+                'were added to RNG_HELPERS: 0x00487F50 (decomp "DialogueRandom", the leveled-list GetRandomUInt '
+                'wrapper), 0x004DFEC0, 0x0062E910'},
     'CRT rand users (not the Mersenne Twister)': {
         'live': PENDING,
         'evidence': 'the decomp calls the C runtime rand() in 19 files, among them the dialogue response choice '
@@ -893,15 +900,20 @@ DETERMINISM_FACTS = {
                      'evidence': 'MobileObjectProcessArray at +0x04 (decomp processlists_ProcessArray.h, static '
                                  'asserts): head indices +0x14, tail indices +0x24; level 0 = high '
                                  '(CountHighActors 0x0096BC50 proven)'},
-    'ProcessLists object array': {'offset': 0x08, 'live': PENDING,
-                                  'evidence': 'NiTPrimitiveArray m_pBase at +0x04 of the array at ProcessLists+0x04'},
+    'ProcessLists object array': {'offset': 0x08,
+                                  'evidence': 'NiTPrimitiveArray m_pBase at +0x04 of the array at ProcessLists+0x04',
+                                  'live': 'checked 2026-11-30: replay snapshots listed the high-process Goodsprings '
+                                          'actors (EasyPete 00104C80 and others) with positions'},
     'TESObjectREFR.position': {'offset': 0x30, 'live': 'checked (fnv_sampling player.x/y/z)',
                                'evidence': 'decomp TESObjectREFR m_kData.kLocation'},
     'Calendar globals': {'address': 0x011DE7B8, 'live': 'checked (fnv_time calendar)',
                          'evidence': 'TESGlobal* Year, Month, Day, Hour, DaysPassed, TimeScale; value at +0x24'},
     # ---- settled (fnv_wait_for settled)
-    'IOManager in-flight count': {'address': 0x01202D98, 'offset': 0x18, 'live': PENDING,
-                                  'evidence': 'research note used by fnv_asset queue (not proven): 0 when idle'},
+    'IOManager in-flight count': {'address': 0x01202D98, 'offset': 0x18,
+                                  'evidence': 'research note used by fnv_asset queue (not proven): 0 when idle',
+                                  'live': 'checked 2026-11-30: 0 when idle, 1 during a coc to an interior, up to 6 '
+                                          'during a coc to an exterior, 0 after; short 1-13 blips also while '
+                                          'standing in Goodsprings'},
     'ModelLoader queued reference map': {
         'address': 0x011C3B3C, 'offset': 0x08, 'live': PENDING,
         'evidence': 'decomp magicmodelhiteffect_types_ModelLoader.h m_pQueuedReferenceMap +0x08 (QueueReference '
@@ -910,43 +922,73 @@ DETERMINISM_FACTS = {
                     'and does not wait on it'},
     'TESObjectCELL.state': {'offset': 0x26, 'live': 'checked (fnv_cell_grid)',
                             'evidence': 'TESObjectCELL::GetState 0x00450FD0 (proven); 6 attached'},
-    'TESObjectREFR::Get3D': {'vtableSlot': 116, 'address': 0x0043FCD0, 'proof': 'proven', 'live': PENDING,
+    'TESObjectREFR::Get3D': {'vtableSlot': 116, 'address': 0x0043FCD0, 'proof': 'proven',
                              'evidence': 'verified.csv: own implementation in slot 116; PlayerCharacter overrides it '
-                                         '(0x00950B60, proven); settled calls the slot of each reference'},
+                                         '(0x00950B60, proven); settled calls the slot of each reference',
+                             'live': 'checked 2026-11-30: settled called slot 116 on 200 references after each coc, '
+                                     'no fault, and no reference was left without 3D once settled'},
     'loading flag and menu mode': {'address': 0x011DA0C0, 'live': 'checked (fnv_wait_for loaded)',
                                    'evidence': 'fnv_time LOADED_TEXT'},
     'Havok simulation island active flag': {'live': 'not built',
                                             'evidence': 'class proven, offset unknown: settled does not test physics'},
     # ---- timeline hooks (fnv_events timeline); argument meaning from the decomp signatures
-    'Cmd_SetStage_Execute': {'address': 0x005C7140, 'proof': 'proven', 'live': PENDING,
+    'Cmd_SetStage_Execute': {'address': 0x005C7140, 'proof': 'proven',
                              'evidence': 'command args (params, data, this, container, script, locals, result, '
-                                         'offset*): script = arg4, offset = *arg7'},
+                                         'offset*): script = arg4, offset = *arg7',
+                             'live': 'checked 2026-11-30: console setstage gave offset 4 and no script form; a '
+                                     'fnv_run_script SetStage gave the temporary script (form id 0) and offset 31'},
     'TESQuest::SetStage': {'address': 0x0060D510, 'proof': 'probable (the decomp calls it IsStageComplete)',
-                           'live': PENDING, 'evidence': 'fallout_shared/tesquest.cpp: finds the stage, enables the '
-                           'quest, raises the current stage, MarkDone; observed only'},
-    'TESQuest::SetEnabled': {'address': 0x0060C9C0, 'proof': 'proven', 'live': PENDING},
-    'TESQuest::SetCompleted': {'address': 0x0060CA30, 'proof': 'proven', 'live': PENDING},
+                           'evidence': 'fallout_shared/tesquest.cpp: finds the stage, enables the '
+                           'quest, raises the current stage, MarkDone; observed only',
+                           'live': 'checked 2026-11-30: Cmd_SetStage_Execute called it with ecx = HelloQuest and arg '
+                                   '0 = the stage (10, then 20), and it called TESQuest::SetEnabled; the decomp name '
+                                   'IsStageComplete is wrong'},
+    'TESQuest::SetEnabled': {'address': 0x0060C9C0, 'proof': 'proven',
+                             'live': 'checked 2026-11-30: one row per stage set, ecx the quest, called from '
+                                     '0x0060D510'},
+    'TESQuest::SetCompleted': {'address': 0x0060CA30, 'proof': 'proven',
+                               'live': 'checked 2026-11-30: console completequest HelloQuest gave one quest '
+                                       'completed row, ecx the quest, caller Cmd_CompleteQuest_Execute'},
     'TESQuest::SetFailed': {'address': 0x0060CAF0, 'proof': 'proven', 'live': PENDING},
-    'TESObjectREFR::Activate': {'address': 0x00573170, 'proof': 'proven', 'live': PENDING,
-                                'evidence': 'this = activated reference, arg0 = activator'},
+    'TESObjectREFR::Activate': {'address': 0x00573170, 'proof': 'proven',
+                                'evidence': 'this = activated reference, arg0 = activator',
+                                'live': 'checked 2026-11-30: fnv_input activate on a crate gave subject = the player '
+                                        '(00000014), object = the crate, caller Cmd_Activate_Execute; NPC door use '
+                                        'came from DoorPathHandler::UpdateDoorPath'},
     'BaseProcess::SetCurrentPackageAndTarget': {'address': 0x008D08B0, 'proof': 'class proven (decomp name)',
-                                                'live': PENDING, 'evidence': 'this = process, arg0 package, '
-                                                'arg1 target; observed only'},
+                                                'evidence': 'this = process, arg0 package, '
+                                                'arg1 target; observed only',
+                                                'live': 'checked 2026-11-30: rows from LowProcess::SelectNextPackage '
+                                                        'with arg 0 a PACK form and arg 1 an actor'},
     'CombatController::CombatController': {'address': 0x0097D3A0, 'proof': 'proven', 'live': PENDING,
                                            'evidence': 'arg0 actor, arg2 package'},
     'CombatController::StopCombat': {'address': 0x0097F4D0, 'proof': 'proven', 'live': PENDING},
     'CombatController::SetTarget': {'address': 0x00980830, 'proof': 'proven', 'live': PENDING,
                                     'evidence': 'arg0 target; attacker at controller +0xBC (fnv_combat layout)'},
-    'Actor::Kill': {'address': 0x0089D900, 'proof': 'probable', 'live': PENDING,
-                    'evidence': 'this = actor, arg0 = killer; observed only'},
-    'TESObjectCELL::AttachToWorld': {'address': 0x00552970, 'proof': 'proven', 'live': PENDING},
-    'TESObjectCELL::Detach': {'address': 0x00552BD0, 'proof': 'proven', 'live': PENDING},
-    'Actor::InitiateDialogue': {'address': 0x008B2170, 'proof': 'proven', 'live': PENDING,
-                                'evidence': 'this = speaker, arg0 = the other actor'},
-    'TESObjectREFR::SetParentCell': {'address': 0x00575BB0, 'proof': 'proven', 'live': PENDING,
+    'Actor::Kill': {'address': 0x0089D900, 'proof': 'probable',
+                    'evidence': 'this = actor, arg0 = killer; observed only',
+                    'live': 'checked 2026-11-30: console kill on a Goodsprings settler gave one death row, ecx the '
+                            'actor, caller Cmd_KillActor_Execute'},
+    'TESObjectCELL::AttachToWorld': {'address': 0x00552970, 'proof': 'proven',
+                                     'live': 'checked 2026-11-30: a coc into GSGeneralStore attached the interior '
+                                             '(caller TES::LoadInterior); the coc back attached 25 exterior cells '
+                                             '(GridCellArray::AttachToWorld)'},
+    'TESObjectCELL::Detach': {'address': 0x00552BD0, 'proof': 'proven',
+                              'live': 'checked 2026-11-30: the coc into GSGeneralStore detached 25 exterior cells '
+                                      '(TES::CullGridCells); leaving it detached the interior (TES::LeaveInterior)'},
+    'Actor::InitiateDialogue': {'address': 0x008B2170, 'proof': 'proven',
+                                'evidence': 'this = speaker, arg0 = the other actor',
+                                'live': 'checked 2026-11-30: rows with this and arg 0 both actors, from '
+                                        'Cmd_StartConversation_Execute and AI code'},
+    'TESObjectREFR::SetParentCell': {'address': 0x00575BB0, 'proof': 'proven',
                                      'evidence': 'virtual (slot 138); the player overrides it (0x0094CAE0), so the '
                                                  'hook misses the player; called for every reference a cell loads, '
-                                                 'so it is off by default'},
-    'hook cost per recorded call': {'live': PENDING, 'evidence': 'fnv_script_profile notes about a microsecond per '
-                                    'hooked call; the timeline uses 2 microseconds as its bound'},
+                                                 'so it is off by default',
+                                     'live': 'checked 2026-11-30: rows from TESObjectCELL::AddReference while '
+                                             'GSGeneralStore loaded, subject a reference, object the cell'},
+    'hook cost per recorded call': {'evidence': 'fnv_script_profile notes about a microsecond per '
+                                    'hooked call; the timeline uses 2 microseconds as its bound',
+                                    'live': 'checked 2026-11-30: a record hook on ScriptRunner::EvaluateLine (about '
+                                            '430 calls a frame) added 0.058-0.070 ms a frame to the script '
+                                            'subsystems, 0.13-0.16 us a call: under the 2 us bound'},
 }

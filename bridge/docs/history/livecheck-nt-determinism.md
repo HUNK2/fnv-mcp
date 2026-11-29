@@ -84,3 +84,23 @@ frame-exact in this game (if 4b never matches with no NPCs, write down the first
 
 Run `fnv_hooks action=list` (nothing from this check left), `fnv_time action=status` (gate released). Move each fact
 that passed from `live: pending` to `live: seen <date>` in `fnv_facts.DETERMINISM_FACTS`.
+
+## Live results (2026-11-30, MO2 Dev profile, Doc Mitchell's house, Goodsprings, GSProspectorSaloonInterior, GSGeneralStore)
+
+- `fnv_console` takes `line`, not `command` (steps 1b, 2c, 2d). A ref command is `line="kill" ref=<form id>`.
+- 1: settled met after every coc (rounds 2-4 for a new exterior, 25 cells, 200 references checked). A coc from an
+  exterior into an interior waited 60 s on "cells not attached": the old exterior grid stays in TES, detached. Fixed:
+  inside, only the interior counts. The answer now has `referencesChecked`. IOManager +0x18 read 0 idle, 1 (interior)
+  and up to 6 (exterior) during a coc. `queuedReferences` read 0 always, during loads too: still pending.
+- 2: all PASS after two fixes: `quest=`/`ref=` given as an EditorID matched nothing (plugin quests decode with a form
+  id only; the filter now resolves the name), and overhead read across server processes counted all calls as one
+  frame (now `notMeasured`). Frame time cannot show the timeline's cost (vsync: 16.1 ms on and off); a record hook on
+  ScriptRunner::EvaluateLine (430 calls a frame) cost 0.13-0.16 us a call. Combat kinds were not seen (startcombat
+  did not start combat).
+- 3b: a container's leveled list is rolled when its cell loads, not when it opens. Use `player.additem <LVLI>` during
+  draws: rolls show as TESLeveledList::CalculateCurrentForm once 0x00487F50 is a helper (it was charged as
+  "DialogueRandom"). 3c is exact only under the frame gate (index moved by the counted draws for up to 120 frames).
+- 4: record's stop hung (the sampler read loop never ended while the game ran): fixed. verify now plays with a fixed
+  60 fps step and holds the gate before seeding. Two plays in Goodsprings still differ from frame 1 (actor positions
+  differ at offset 0, game time at frame 1): the frames between the end of the load and the gate hold are not
+  controlled. 4c/4d run, but with that early difference a shifted job cannot be seen.
