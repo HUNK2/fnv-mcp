@@ -1153,7 +1153,9 @@ class PhysicsTools:
     def run(self, action, **a):
         if action in ('collide', 'world', 'water', 'ragdoll'):     # TOOL-BUILD-PLAN task 7 (fnv_havok)
             from .fnv_havok import HavokTools
-            return HavokTools(self.live).run(action, **a)
+            if getattr(self, '_havok', None) is None:      # kept: it holds its scratch block per game (review M1)
+                self._havok = HavokTools(self.live)
+            return self._havok.run(action, **a)
         if action == 'triggers':
             return self.triggers(a.get('seconds') or 5.0, a.get('ref'))
         if action == 'projectiles':

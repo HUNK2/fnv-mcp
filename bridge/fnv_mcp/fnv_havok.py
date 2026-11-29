@@ -31,12 +31,16 @@ GET_BHK_WORLD = 0x004543C0          # TESObjectCELL::GetbhkWorld (proven)
 G_TES, GET_WATER_HEIGHT = 0x011DEA10, 0x0045CBC0      # g_TES holds the TES*; TES::GetWaterHeight(NiPoint3*, cell) (proven)
 PLAYER_UNDERWATER = 0x011C7A59      # byte TESWaterSystem::GetPlayerUnderwater 0x004E2180 returns (proven)
 NO_WATER = -3.0e38                  # the engine's default height (0x01015F5C holds -FLT_MAX)
+CONTROLLER_SWIMMING = 5            # bhkCharacterController state +0x3F0 (fnv_inspect.CONTROLLER_STATES)
 NO_COLLISION_FLAG, LINKED_FLAG = 0x4000, 0x8000
 BIPED, DEAD_BIPED, CUSTOM_PICK_2 = 8, 29, 40
 MOTION_TYPES = {0: 'invalid', 1: 'dynamic', 2: 'sphere inertia', 3: 'box inertia', 4: 'keyframed', 5: 'fixed',
                 6: 'thin box inertia', 7: 'character'}      # hkpMotion::MotionType (Havok 7.1 reflection)
+DYNAMIC_MOTIONS = ('dynamic', 'sphere inertia', 'box inertia', 'thin box inertia')   # simulated, not keyframed
 TWIST_LIMIT, CONE_LIMIT, ANG_LIMIT = 15, 16, 14     # hkpConstraintAtom::AtomType
-RAGDOLL_ATOMS = 0x10                # hkpRagdollConstraintData m_atoms; twist +0xEC, cone +0x100, plane +0x114
+HINGE_ANG_LIMIT = 0xC0              # hkpLimitedHingeConstraintData angle-limit atom (type 14; min +4, max +8)
+RAGDOLL_ATOMS = 0x10               # hkpRagdollConstraintData m_atoms; twist +0xEC, cone +0x100, plane +0x114
+CONE_NO_MIN = -99.0                 # radians: hkpConeLimitConstraintAtom min of a cone with no lower bound (-100)
 BODY_LIMIT = 64
 
 
@@ -93,6 +97,20 @@ def group_filter_rule(a, b, masks):
     return bool(masks[a & 0x1F] & (1 << (b & 0x1F))), 'layer_table', 'the 32 layer masks at filter +0x34 decide'
 
 
+def havok_class(cls):
+    """A Havok class name without Bethesda's subclass prefix: the game derives ahkpWorld from hkpWorld,
+    ahkpMalleableConstraintData from hkpMalleableConstraintData (seen live 2026-11-30), so both names are one class."""
+    return cls[1:] if cls and cls.startswith('ahk') else cls
+
+
+def _capped(rows, real):
+    """page() of rows read up to BODY_LIMIT, with the real array size as total (review M4)."""
+    out = page(rows, limit=BODY_LIMIT)
+    if real > len(rows):
+        out.update(total=real, more=True, truncated='only the first %d of %d were read' % (len(rows), real))
+    return out
+
+
 def _cstr(raw):
     if raw is None:
         return None
@@ -103,6 +121,7 @@ def _cstr(raw):
 class HavokTools:
     def __init__(self, live):
         self.live = live
+        self._block = None          # (game identity, address): one scratch block per game process (review M1)
 
     # ---------------------------------------------------------------- small readers
     def _u32(self, address):
@@ -124,8 +143,18 @@ class HavokTools:
         raw = self.live.reads([(data, 4 * n)])[0] or b''
         return list(struct.unpack('<%dI' % (len(raw) // 4), raw[:len(raw) // 4 * 4])), size
 
+    def _scratch(self, data):
+        """Copy data (at most 32 bytes) into this tool's one game heap block and return its address. The block is
+        allocated once per game process and reused, so a read action does not leak a block per call (review M1)."""
+        identity = getattr(self.live, 'game_identity', lambda: None)()
+        key = (identity or {}).get('pid'), (identity or {}).get('started')
+        if self._block is None or self._block[0] != key:
+            self._block = (key, self.live.scratch(bytes(32)))
+        self.live.link.write(self._block[1], bytes(data))
+        return self._block[1]
+
     def _class(self, ptr):
-        return (self.live.rtti([ptr]).get(ptr) or {}).get('class') if ptr else None
+        return havok_class((self.live.rtti([ptr]).get(ptr) or {}).get('class')) if ptr else None
 
     def _body(self, r):
         """(hkpRigidBody, chain note) of a reference: 3D root +0x1C collision object, +0x10 bhk object, +0x08 hkp."""
@@ -233,7 +262,7 @@ class HavokTools:
         if function == COLLIDE_RULE:
             out = self.live.engine_call('0x%08X' % function, None, args, 'int', 'cdecl', True)
             return bool(int(out.get('eax') or '0', 16) & 0xFF)
-        slot = self.live.scratch(bytes(4))
+        slot = self._scratch(bytes(4))
         self.live.engine_call('0x%08X' % function, '0x%08X' % flt, [{'type': 'int', 'value': slot}] + args, 'int',
                               'thiscall', True)
         raw = self.live.reads([(slot, 1)])[0]
@@ -316,7 +345,7 @@ class HavokTools:
                                              'a position.')
         out = {}
         if ref is not None:         # missing values are null, not absent (review M2)
-            out.update(underwaterCount=None, refWaterHeight=None, swimming=None)
+            out.update(underwaterCount=None, refWaterHeight=None, swimming=None, isSwimmingFlag=None)
         out.update(cell=None, cellHasWater=None, cellWater=None)
         cell = 0
         if position is not None:
@@ -338,15 +367,22 @@ class HavokTools:
                 out['underwaterCount'], out['refWaterHeight'] = count, (None if height < NO_WATER else round(height, 2))
             actor = raw[3] and raw[3][0] in getattr(self.live, 'ACTOR_TYPES', (59, 60))
             if actor:
-                out['swimming'] = bool((self.live.reads([(r['ptr'] + 0x14D, 1)])[0] or b'\0')[0])
-            if r.get('formId') == '0x00000014':
+                # swimming: the character controller's state (process +0x138, state +0x3F0; 5 = swimming), which
+                # agrees with IsPlayerSwimming. The condition function's byte (IsSwimming 0x005A2030, +0x14D) read 0
+                # for the swimming player (live 2026-11-30), so it is reported apart as isSwimmingFlag
+                out['isSwimmingFlag'] = bool((self.live.reads([(r['ptr'] + 0x14D, 1)])[0] or b'\0')[0])
+                process = self._u32(r['ptr'] + 0x68)
+                ctrl = self._u32(process + 0x138) if process else 0
+                if ctrl:
+                    out['swimming'] = self._u32(ctrl + 0x3F0) == CONTROLLER_SWIMMING
+            if int(str(r.get('formId') or '0'), 16) == 0x14:      # the player; formId is '00000014' live
                 out['cameraUnderwater'] = bool((self.live.reads([(PLAYER_UNDERWATER, 1)])[0] or b'\0')[0])
-        # the reference's own position (+0x30) when no point is given: no heap block for a read
-        pos_ptr = (r['ptr'] + 0x30) if position is None else self.live.scratch(struct.pack('<3f', *point))
         tes = self._u32(G_TES)          # g_TES is a pointer to the TES object (review C1)
-        if not tes:
+        if not tes:                     # checked before the scratch block is touched (review M1)
             raise ConvError('NOT_READY', 'The TES object (*0x011DEA10) does not exist yet. Next: load a save or a '
                                          'cell, call fnv_status, then call again.')
+        # the reference's own position (+0x30) when no point is given; else the tool's one reused scratch block
+        pos_ptr = (r['ptr'] + 0x30) if position is None else self._scratch(struct.pack('<3f', *point))
         call = self.live.engine_call('0x%08X' % GET_WATER_HEIGHT, '0x%08X' % tes,
                                      [{'type': 'int', 'value': pos_ptr}, {'type': 'int', 'value': cell}], 'float',
                                      'thiscall', True)
@@ -363,7 +399,9 @@ class HavokTools:
                                                                           'under' if depth > 0 else 'above'))
         return verdict(text, 'TES::GetWaterHeight 0x0045CBC0 (the cell\'s or a water reference\'s plane, else the '
                              'neighbouring cells; -FLT_MAX means none)%s.' % (
-                           '; ref: loaded data +0x64 (underwater count +4, water height +8), actor +0x14D swimming'
+                           '; ref: loaded data +0x64 (underwater count +4, water height +8); actor swimming from its '
+                           'character controller state (process +0x138, +0x3F0), isSwimmingFlag the IsSwimming '
+                           'condition byte +0x14D (0 for the player)'
                            if ref is not None else ''),
                        position=[round(v, 2) for v in point], surface=round(height, 2) if has_surface else None,
                        depth=depth, underwater=(depth > 0) if depth is not None else None, **out)
@@ -401,7 +439,7 @@ class HavokTools:
         classes = self.live.rtti([ctrl, inst])
         inst_class = (classes.get(inst) or {}).get('class') if inst else None
         controller = {'ptr': '0x%08X' % ctrl, 'class': (classes.get(ctrl) or {}).get('class'),
-                      'updateType': struct.unpack_from('<I', c, 0x0C)[0], 'fullyDynamic': bool(c[0x40]),
+                      'updateType': struct.unpack_from('<I', c, 0x0C)[0],
                       'ragdollAnim': bool(c[0x41]), 'easeOut': bool(c[0x43]), 'group': struct.unpack_from('<I', c, 0x5C)[0],
                       'lookIK': bool(c[0xB1]), 'grabIK': bool(c[0x21D]), 'footIK': bool(c[0x220])}
         if inst_class != 'hkaRagdollInstance':
@@ -451,23 +489,30 @@ class HavokTools:
             ea, eb = struct.unpack_from('<II', x, 0x14)
             cons_rows.append({'index': i, 'name': cnames[i], 'constraint': '0x%08X' % p,
                               'bodies': [index_of.get(ea), index_of.get(eb)], **self._limits(data)})
-        return verdict('%s: %d ragdoll bodies, %d constraints%s' % (
-                           r['formId'], nbodies, ncons, ', ragdoll animation on' if controller['ragdollAnim'] else ''),
-                       'Actor +0xAC bhkRagdollController (+0x40 fully dynamic, +0x41 ragdoll anim, IK flags +0xB1, '
+        # +0x40 (CommonLibNV "fully dynamic") stayed 0 on a falling corpse whose bodies were all dynamic (live
+        # 2026-11-30), so the bodies' own motion types say how dynamic the ragdoll is
+        dynamic = sum(1 for row in rows if row.get('motion') in DYNAMIC_MOTIONS)
+        return verdict('%s: %d ragdoll bodies (%d dynamic), %d constraints%s' % (
+                           r['formId'], nbodies, dynamic, ncons,
+                           ', ragdoll animation on' if controller['ragdollAnim'] else ''),
+                       'Actor +0xAC bhkRagdollController (+0x41 ragdoll anim, IK flags +0xB1, '
                        '+0x21D, +0x220) +0x48 hkaRagdollInstance: bodies +0x08, constraints +0x14, bone map +0x20, '
                        'skeleton +0x2C (bone names +0x18). Body: filter info +0x2C, name +0x74, motion +0xE8. '
                        'Limits come from the constraint atoms, checked by their type id; null when not found.',
-                       ref=r['formId'], controller=controller, instance='0x%08X' % inst,
+                       ref=r['formId'], controller=controller, instance='0x%08X' % inst, dynamicBodies=dynamic,
                        skeleton='0x%08X' % skeleton if skeleton else None,
-                       bodies=page(rows, limit=BODY_LIMIT), constraints=page(cons_rows, limit=BODY_LIMIT))
+                       bodies=_capped(rows, nbodies), constraints=_capped(cons_rows, ncons))
 
     def _limits(self, data):
         """Constraint limits in degrees from the data's atoms; a malleable wrapper is opened first."""
-        cls = self._class(data)
+        cls, wrapped = self._class(data), None
         if cls == 'hkpMalleableConstraintData':
+            wrapped = cls
             data = self._u32(data + 0x0C)
             cls = self._class(data)
         out = {'type': cls, 'twist': None, 'cone': None, 'plane': None, 'hinge': None}
+        if wrapped:
+            out['wrapper'] = wrapped
         if not data:
             return out
         deg = lambda v: round(math.degrees(v), 1)          # noqa: E731
@@ -480,10 +525,16 @@ class HavokTools:
                 at = RAGDOLL_ATOMS + off
                 if struct.unpack_from('<H', raw, at)[0] == atom:
                     lo, hi = struct.unpack_from('<2f', raw, at + 8)
-                    out[key] = {'enabled': bool(raw[at + 2]), 'min': deg(lo), 'max': deg(hi)}
+                    # Havok's setConeAngularLimit stores min -100 rad (no lower bound): a cone has a half angle only
+                    out[key] = {'enabled': bool(raw[at + 2]), 'min': None if lo <= CONE_NO_MIN else deg(lo),
+                                'max': deg(hi)}
         elif cls == 'hkpLimitedHingeConstraintData':
             raw = self.live.reads([(data, 0xE0)])[0] or b''
-            for at in range(0x10, len(raw) - 0x10, 2):
+            # the angle-limit atom sits at +0xC0 on every hinge of a live ragdoll (2026-11-30, 8 of 8 constraints of
+            # Doc Mitchell); that offset is tried first, then the atom-type scan as a fallback
+            for at in [HINGE_ANG_LIMIT] + list(range(0x10, len(raw) - 0x10, 2)):
+                if at + 0x0C > len(raw):
+                    continue
                 if struct.unpack_from('<H', raw, at)[0] != ANG_LIMIT or raw[at + 2] > 1 or raw[at + 3] > 2:
                     continue
                 lo, hi = struct.unpack_from('<2f', raw, at + 4)

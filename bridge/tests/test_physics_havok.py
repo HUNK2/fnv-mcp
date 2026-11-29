@@ -39,6 +39,15 @@ class FakeLive:
         self.calls = []
         self.next_scratch = 0x90000
         self.on_call = {}
+        self.allocations = 0
+        self.identity = {'pid': 1, 'started': '1'}
+        self.link = self
+
+    def write(self, address, data):          # live.link.write
+        self.memory.put(address, data)
+
+    def game_identity(self):
+        return self.identity
 
     def ready(self):
         return True
@@ -61,6 +70,7 @@ class FakeLive:
         return [{'formId': '0x%08X' % p, 'ptr': '0x%08X' % p} if p else None for p in ptrs]
 
     def scratch(self, data):
+        self.allocations += 1
         address, self.next_scratch = self.next_scratch, self.next_scratch + 0x20
         self.memory.put(address, data)
         return address
@@ -323,7 +333,10 @@ class WaterTests(unittest.TestCase):
         m.put(PLAYER + 0x40, u32(CELL))
         m.put(PLAYER + 0x64, u32(0x1E000))
         m.put(0x1E000 + 4, struct.pack('<if', 1, 50.0))
-        m.put(PLAYER + 0x14D, b'\x01')
+        m.put(PLAYER + 0x14D, b'\x00')                   # IsSwimming's byte reads 0 for the player (live)
+        m.put(PLAYER + 0x68, u32(0x1D000))                # process -> +0x138 character controller
+        m.put(0x1D000 + 0x138, u32(0x1C000))
+        m.put(0x1C000 + 0x3F0, u32(5))                    # controller state 5: swimming
         m.put(CELL + 0x24, b'\x02')
         m.put(CELL + 0x2C, u32(0x1F000))                  # extra list head: type 3 water
         m.put(0x1F000 + 4, bytes([3]) + bytes(3) + u32(0) + u32(0x22000))
@@ -342,10 +355,20 @@ class WaterTests(unittest.TestCase):
         self.assertEqual(out['surface'], 50.0)
         self.assertEqual(out['depth'], 20.0)
         self.assertIs(out['underwater'], True)
-        self.assertIs(out['swimming'], True)
+        self.assertIs(out['swimming'], True)             # from the controller state, as IsPlayerSwimming
+        self.assertIs(out['isSwimmingFlag'], False)
         self.assertEqual(out['underwaterCount'], 1)
         self.assertIs(out['cellHasWater'], True)
         self.assertEqual(out['cellWater'], '0x00022000')
+
+    def test_the_player_gets_camera_underwater(self):
+        # live 2026-11-30: resolve gives formId '00000014' (no 0x), and cameraUnderwater was missing
+        live = self.make(50.0)
+        resolve = live.resolve
+        live.resolve = lambda ref: {**resolve(ref), 'formId': '00000014'}
+        live.memory.put(fnv_havok.PLAYER_UNDERWATER, b'\x01')
+        out = HavokTools(live).water('player')
+        self.assertIs(out['cameraUnderwater'], True)
 
     def test_no_water_at_a_point(self):
         live = self.make(-3.4028234663852886e+38)
@@ -363,13 +386,35 @@ class WaterTests(unittest.TestCase):
         self.assertEqual(e.exception.code, 'NOT_READY')
         self.assertIn('Next:', str(e.exception))
         self.assertEqual(live.calls, [])
+        self.assertEqual(live.allocations, 0)        # the refusal allocates nothing (review M1)
+
+    def test_position_calls_reuse_one_block_per_game(self):
+        live = self.make(50.0)
+        tools = HavokTools(live)
+        tools.water(position=[1, 2, 3])
+        tools.water(position=[4, 5, 6])
+        self.assertEqual(live.allocations, 1)        # review M1: no leak per call
+        first, second = live.calls[0][2][0], live.calls[1][2][0]
+        self.assertEqual(first, second)
+        self.assertEqual(struct.unpack('<3f', live.memory.get(second, 12)), (4.0, 5.0, 6.0))
+        live.identity = {'pid': 2, 'started': '2'}   # a new game process gets a new block
+        tools.water(position=[7, 8, 9])
+        self.assertEqual(live.allocations, 2)
+
+    def test_physics_tools_keeps_one_havok_tools(self):
+        live = self.make(50.0)
+        tools = PhysicsTools(live)
+        tools.run('water', position=[1, 2, 3])
+        tools.run('water', position=[1, 2, 4])
+        self.assertEqual(live.allocations, 1)
 
     def test_a_ref_with_no_cell_and_no_3d_gives_nulls(self):
         live = self.make(-3.4028234663852886e+38)
         out = HavokTools(live).water('rock', position=[5, 6, 7])
         self.assertEqual(live.calls[0][2][1], 0)
         self.assertEqual(out['position'], [5.0, 6.0, 7.0])           # the position wins over the ref's own
-        for key in ('cell', 'cellHasWater', 'cellWater', 'underwaterCount', 'refWaterHeight', 'swimming'):
+        for key in ('cell', 'cellHasWater', 'cellWater', 'underwaterCount', 'refWaterHeight', 'swimming',
+                    'isSwimmingFlag'):
             self.assertIn(key, out)
             self.assertIsNone(out[key])
 
@@ -430,6 +475,8 @@ class RagdollTests(unittest.TestCase):
         self.assertEqual([b['bone'] for b in bodies['rows']], ['Bip01 Pelvis', 'Bip01 Spine'])
         self.assertEqual([b['part'] for b in bodies['rows']], [1, 2])
         self.assertEqual(bodies['rows'][0]['motion'], 'dynamic')
+        self.assertEqual(out['dynamicBodies'], 2)
+        self.assertNotIn('fullyDynamic', out['controller'])
         self.assertAlmostEqual(bodies['rows'][0]['speed'], round(HAVOK_TO_GAME, 1))
         con = out['constraints']['rows'][0]
         self.assertEqual(con['bodies'], [0, 1])
@@ -438,6 +485,13 @@ class RagdollTests(unittest.TestCase):
                                         'max': round(math.degrees(0.5), 1)})
         self.assertEqual(con['cone']['max'], round(math.degrees(1.0), 1))
         self.assertEqual(con['plane']['min'], round(math.degrees(-0.2), 1))
+
+    def test_more_bodies_than_read_says_so(self):
+        live = self.make()
+        live.memory.put(INST + 0x08, u32(BODIES) + struct.pack('<i', 70))     # 70 bodies, 2 readable rows
+        bodies = HavokTools(live).ragdoll('npc')['bodies']
+        self.assertEqual((bodies['total'], bodies['more']), (70, True))       # review M4
+        self.assertIn('truncated', bodies)
 
     def test_a_wrong_atom_offset_gives_null_not_a_wrong_angle(self):
         con = HavokTools(self.make(atoms_ok=False)).ragdoll('npc')['constraints']['rows'][0]
@@ -462,6 +516,33 @@ class RagdollTests(unittest.TestCase):
         with self.assertRaises(ConvError) as e:
             HavokTools(live).ragdoll('npc')
         self.assertEqual(e.exception.code, 'NOT_AN_ACTOR')
+
+    def test_bethesda_subclass_names_and_cone_without_minimum(self):
+        # live 2026-11-30: RTTI names the game's subclasses ahkpMalleableConstraintData, and a cone atom's min is
+        # Havok's -100 rad "no lower bound"
+        live = self.make()
+        wrap = 0x1C0000
+        live.memory.put(C0 + 0x0C, u32(wrap))
+        live.memory.put(wrap + 0x0C, u32(RD))
+        live.classes[wrap] = 'ahkpMalleableConstraintData'
+        live.memory.put(RD + fnv_havok.RAGDOLL_ATOMS + 0x100, struct.pack('<HBB', 16, 1, 0) + bytes(4)
+                        + struct.pack('<2f', -100.0, 0.5))
+        con = HavokTools(live).ragdoll('npc')['constraints']['rows'][0]
+        self.assertEqual((con['wrapper'], con['type']), ('hkpMalleableConstraintData', 'hkpRagdollConstraintData'))
+        self.assertEqual(con['cone'], {'enabled': True, 'min': None, 'max': round(math.degrees(0.5), 1)})
+        self.assertIsNotNone(con['twist'])
+
+    def test_hinge_limit_at_its_live_offset(self):
+        live = self.make()
+        hinge = 0x1B0000
+        live.memory.put(C0 + 0x0C, u32(hinge))
+        live.classes[hinge] = 'hkpLimitedHingeConstraintData'
+        # a decoy atom-like word earlier in the data: the live offset +0xC0 wins
+        live.memory.put(hinge + 0x40, struct.pack('<HBB', 14, 1, 0) + struct.pack('<2f', -0.1, 0.1))
+        live.memory.put(hinge + fnv_havok.HINGE_ANG_LIMIT, struct.pack('<HBB', 14, 1, 0)
+                        + struct.pack('<2f', -0.8727, 1.5236))
+        con = HavokTools(live).ragdoll('npc')['constraints']['rows'][0]
+        self.assertEqual(con['hinge'], {'enabled': True, 'min': -50.0, 'max': 87.3})
 
     def test_hinge_limit_found_by_atom_type(self):
         live = self.make()
