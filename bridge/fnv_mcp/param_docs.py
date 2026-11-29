@@ -480,6 +480,14 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                         'exe). Does not override companion hooks.'},
  'fnv_patch_map': {'include_bytes': 'If true, include the original and patched bytes of each patch. Default false.',
                    'limit': 'Maximum number of patches returned, 1 to 5000. Default 400.'},
+ 'fnv_pathing': {'action': 'actor, goto, record, route, compare or queue.',
+                 'radius': 'Arrival radius; 0 = package default.',
+                 'seconds': 'How long to watch (default 5, compare 10).',
+                 'expected': 'compare: path to expect; default the engine one.',
+                 'tolerance': 'compare: allowed deviation (128).',
+                 'limit': 'Rows returned.',
+                 'offset': 'Rows skipped.',
+                 'allow_unproven': 'Also hook BuildPath and HandlePathResult (failure codes).'},
  'fnv_perk_entries': {'action': 'start hooks the perk entry-point dispatcher, read lists recorded checks, stop removes '
                                 'the hooks, evaluate runs one value through the dispatcher now.',
                       'entry_point': 'Perk entry point number (0 to 73), for example 0 weapon damage, 8 to-hit chance, '

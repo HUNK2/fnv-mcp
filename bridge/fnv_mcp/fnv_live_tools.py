@@ -68,6 +68,8 @@ MUTATING_ACTIONS = {
     'fnv_perk_entries': {'start', 'stop', 'evaluate'},
     # recompute hooks the detection formula and calls CalculateDetectionLevel for the call (Y3); without it a read
     'fnv_detection': {'recompute'},
+    # pathing act block (task 2): goto calls SetPathfindingGoal; record/queue/compare hook; route runs a console command
+    'fnv_pathing': {'goto', 'record', 'route', 'compare', 'queue'},
     # calendar_set: set_hour, advance_hours or timescale given (calendar alone reads it)
     # the compile sets the console and verbose-print flags in game memory for the frame (restored) and keeps a Script
     'fnv_compile_ingame': '*',
@@ -210,7 +212,7 @@ FNV_LIVE_TOOLS = {
     'fnv_reaction': ('read', 'how two actors relate: hostile or not, fight reaction, faction pair, disposition, the rule'),
     'fnv_combat': ('read', "an actor's combat controller: target, procedure, action, weapon, group targets, style"),
     'fnv_perk_entries': ('act', 'record perk entry-point checks: value before, perk entries applied, value after'),
-    'fnv_pathing': ('read', "an actor's path: mover state, request start/goal on the navmesh, nodes, why it fails"),
+    'fnv_pathing': ('act', "an actor's path and why it fails; make an NPC walk (goto), record path builds, door route, compare, build times"),
     'fnv_raycast': ('read', "cast a ray through the game's physics world: hit object, reference, point; ground height"),
     'fnv_cell_grid': ('read', 'loaded exterior grid, current interior, cell buffers, each cell with why it is loaded'),
     # phase 2: behaviour control and engine calls
@@ -548,6 +550,8 @@ def register(server, project, annotations, result_type, maintain=False, offline=
     from .fnv_engine_ai import EngineAITools
     engine_ai = EngineAITools(agent)
     live.engine_ai = engine_ai
+    from .fnv_pathact import PathActTools
+    path_act = PathActTools(engine_ai)
     from .fnv_records import RecordsTools
     records = RecordsTools(data)
     from .fnv_control import ControlTools
@@ -1598,12 +1602,31 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         return await invoke('fnv_perk_entries', lambda: engine_ai.perk_entries(action, entry_point, limit, value,
                                                                                 actor, filters), action=action)
 
-    @server.tool(annotations=read)
-    async def fnv_pathing(actor: Ref) -> result_type:
-        """The path an actor is following and why it fails: mover state (building, moving, failed), the pathing
-        request (start and goal with their navmesh triangle, door rules), the solution's path points, the path
-        handler's state (waiting, blocked, avoidance failed) and the reasons found."""
-        return await invoke('fnv_pathing', lambda: engine_ai.pathing(actor))
+    @server.tool(annotations=act)
+    async def fnv_pathing(action: Literal['actor', 'goto', 'record', 'route', 'compare', 'queue'] = 'actor',
+                          actor: Ref | None = None, to: Ref | None = None, position: XyzFull | None = None,
+                          radius: Annotated[float, Field(ge=0, le=100000)] | None = None,
+                          seconds: Annotated[float, Field(gt=0, le=60)] | None = None,
+                          expected: list[XyzFull] | None = None,
+                          tolerance: Annotated[float, Field(gt=0, le=100000)] | None = None,
+                          limit: Annotated[int, Field(ge=1, le=500)] = 50, offset: Annotated[int, Field(ge=0)] = 0,
+                          allow_unproven: bool = False) -> result_type:
+        """actor: an actor's path (mover, request, points, why it fails). goto: NPC walks to `to`/position.
+        record: path goals and builds. route: doors from the player to `to`. compare: goto vs walked path. queue:
+        build times."""
+        def run():
+            if action == 'actor':
+                if actor is None:
+                    raise ValueError('action=actor needs actor')
+                return engine_ai.pathing(actor)
+            # ---- pathing act block (task 2, fnv_pathact.py); task 1 read actions go in their own block
+            return {'goto': lambda: path_act.goto(actor, to, position, radius),
+                    'record': lambda: path_act.record(seconds, actor, limit, offset, allow_unproven),
+                    'route': lambda: path_act.route(to),
+                    'compare': lambda: path_act.compare(actor, to, position, radius, seconds, expected, tolerance,
+                                                        limit, allow_unproven),
+                    'queue': lambda: path_act.queue(seconds, limit, allow_unproven)}[action]()
+        return await invoke('fnv_pathing', run, action=action)
 
     @server.tool(annotations=read)
     async def fnv_raycast(start: XyzFull | dict[str, float] | None = None,

@@ -19,6 +19,10 @@ does not notice the player, or takes the wrong damage.
    `recompute=true` the inputs of the engine's own detection formula.
 5. **It does not get there.** `fnv_pathing actor=<actor>`: the path, the request (start, goal, door rules) and the
    reason it fails.
+   To test a route: `fnv_pathing action=route to=<door or ref>` gives the door chain from the player and the
+   segment with no navmesh path; `action=compare actor=<actor> to=<ref>` sends the NPC (engine control full) and
+   compares where it walked with the path the engine built; `action=record` lists every path goal and build for a
+   few seconds, `action=queue` their build times.
 6. **Hits are too hard or too soft.** `fnv_damage_log action=start`, let the fight run, `action=read`, then
    `action=stop`: each hit broken down. `fnv_actor_values` shows the values, their modifiers and the effects
    behind them; `fnv_vats_odds` the VATS hit chances.

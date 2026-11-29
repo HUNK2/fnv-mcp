@@ -165,7 +165,7 @@ EXAMPLES = {
     'fnv_combat': {'actor': 'GSSunnySmilesREF'},
     'fnv_detection': {'observer': 'GSSunnySmilesREF'},
     'fnv_reaction': {'actor': 'GSSunnySmilesREF'},
-    'fnv_pathing': {'actor': 'GSSunnySmilesREF'},
+    'fnv_pathing': {'action': 'goto', 'actor': 'GSSunnySmilesREF', 'to': 'player'},
     'fnv_damage_log': {'action': 'read'},
     'fnv_vats_odds': {'target': 'crosshair'},
     'fnv_perk_entries': {'action': 'start', 'entry_point': 0},
@@ -419,6 +419,13 @@ ACTIONS = {
         'text': 'Draw words on screen.',
         'marker': 'Place a visible marker object at a position or reference.',
         'clear': 'Remove the texts and markers this tool made.'},
+    'fnv_pathing': {
+        'actor': "One actor's path: mover state, request, points, handler, reasons it fails.",
+        'goto': 'Make an NPC walk to a reference or point with the engine SetPathfindingGoal.',
+        'record': 'Every path goal and build for a few seconds: who, where, how long, failed or not.',
+        'route': 'The door chain from the player to a reference and the segment that breaks.',
+        'compare': 'Send an NPC, sample where it walks and compare with the expected path.',
+        'queue': 'A histogram of path build times (why NPCs wait before they move).'},
     'fnv_perk_entries': {
         'start': 'Hook the perk entry-point dispatcher, for all entry points or one.',
         'read': 'Each recorded check where a perk changed a value, before and after.',

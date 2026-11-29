@@ -9,6 +9,16 @@ Entry: {'by': the parameter that picks the action (default 'action'), 'common': 
 'actions': {action: parameters it takes}}."""
 
 ACTION_PARAMS = {
+    # fnv_pathing: task 2 act actions (goto, record, route, compare, queue); task 1 adds its read actions here
+    'fnv_pathing': {'actions': {
+        'actor': {'actor'},
+        'goto': {'actor', 'to', 'position', 'radius'},
+        'record': {'actor', 'seconds', 'limit', 'offset', 'allow_unproven'},
+        'route': {'to'},
+        'compare': {'actor', 'to', 'position', 'radius', 'seconds', 'expected', 'tolerance', 'limit',
+                    'allow_unproven'},
+        'queue': {'seconds', 'limit', 'allow_unproven'},
+    }},
     'fnv_shader': {'actions': {
         'compile': {'source', 'profile'},
         'engine_list': {'filter'},
