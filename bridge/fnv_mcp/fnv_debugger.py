@@ -985,8 +985,9 @@ class Debugger:
         if kind == 'bprel' and local['param'] and frame.get('args') is not None and not frame['ready']:
             # a hook stop: parameters are the saved stack arguments (ebp+8 is argument 0)
             index = (local['offset'] - 8) // 4
-            if 0 <= index < len(frame['args']) and size in (1, 2, 4, 8):
-                raw = struct.pack('<I', frame['args'][index])[:size]
+            words = (size + 3) // 4 if size else 0
+            if 0 <= index and index + words <= len(frame['args']) and size in (1, 2, 4, 8):
+                raw = b''.join(struct.pack('<I', w) for w in frame['args'][index:index + words])[:size]
                 return {'type': text, 'address': None, 'size': size, 'slot': None, 'reg': None,
                         'value': decode(raw, text, size), 'error': None}
         if kind == 'bprel':
@@ -1003,7 +1004,7 @@ class Debugger:
             if kind == 'register':
                 v = {'type': text, 'address': None, 'size': size, 'slot': frame['slots'][name], 'reg': name,
                      'value': None}
-                if size in (1, 2, 4, 8):
+                if size in (1, 2, 4):      # an 8-byte value does not fit one register: no value
                     v['value'] = decode(struct.pack('<I', frame['regs'][name])[:size], text, size)
                 return v
             v = self._v_at(frame['regs'][name] + local['offset'], text, size)
@@ -1045,10 +1046,16 @@ class Debugger:
         m = re.search(r'\[(\d+)\]$', text)
         if m and value['address'] is not None:
             elem = text[:m.start()].strip()
-            size = _scalar_size(elem) or (value['size'] or 0) // int(m.group(1))
+            count = int(m.group(1))
+            size = _scalar_size(elem) or ((value['size'] or 0) // count if count else 0)
+            if not size:
+                raise ConvError('NOT_INDEXABLE', 'Cannot index %s: the element size is unknown.' % text)
             return self._v_at(value['address'] + index * size, elem, size)
         if _is_pointer(text) and value['value']:
-            elem = text[:-1].strip()
+            words = text.split()
+            while words and words[-1] in ('const', 'volatile', 'unaligned'):
+                words.pop()
+            elem = ' '.join(words)[:-1].strip()
             size = _scalar_size(elem)
             if size is None:
                 db = self._symdb(required=True)
@@ -1073,12 +1080,18 @@ class Debugger:
         def number_token(token):
             return float(token) if '.' in token else int(token, 0)
 
+        def int_token():
+            token = take()
+            if token is None or not re.match(r'(0[xX][0-9A-Fa-f]+|\d+)$', token):
+                raise ConvError('BAD_EXPRESSION', 'A whole number is needed here (decimal or 0x hex), got %r.' % token)
+            return int(token, 0)
+
         def primary():
             token = take()
             if token is None:
                 raise ConvError('BAD_EXPRESSION', 'The expression ends too early. Next: add the name or number.')
             if token == '[':
-                address = number_token(take())
+                address = int_token()
                 if take() != ']' or take() != ':':
                     raise ConvError('BAD_EXPRESSION', 'Memory reads look like [0x011DEA0C]:u32.')
                 type_name = take()
@@ -1112,7 +1125,7 @@ class Debugger:
                     value = self._member(value, name)
                 elif token == '[':
                     take()
-                    index = number_token(take())
+                    index = int_token()
                     if take() != ']':
                         raise ConvError('BAD_EXPRESSION', 'Missing ] after an index.')
                     value = self._index(value, index)
@@ -1174,7 +1187,10 @@ class Debugger:
         frame = self._frame_of(stop, index)
         target = self._eval_tokens(_tokens(expression), frame)
         if target.get('slot') is not None:
-            data = struct.pack('<I', int(new) & 0xFFFFFFFF)
+            if (target['type'] or '') == 'float' and target.get('size') == 4:
+                data = struct.pack('<f', float(new))
+            else:
+                data = struct.pack('<I', int(new) & 0xFFFFFFFF)
             self._write(target['slot'], data)
             how = 'register %s in the stop' % target['reg']
         elif target['address'] is None:
@@ -1336,7 +1352,7 @@ class Debugger:
             self._persist()
             return verdict('Stopped at %s before reaching %s.' % (_hx(here), location),
                            '%s came first; the temporary stop at %s is still armed (continue runs on to it, break '
-                           'clear removes it).' % (new.get('why') or 'another stop', _hx(address)),
+                           'clear removes it).' % (self._why(new) or 'another stop', _hx(address)),
                            reached=False, stop=self.status_view(new))
         return verdict('Stopped at %s.' % _hx(here), 'Reached %s.' % location, reached=True,
                        stop=self.status_view(new))
@@ -1526,6 +1542,8 @@ class Debugger:
         stops = {}
         try:
             for stop in self._stops():
+                if stop.get('thread') is None:
+                    continue
                 stops.setdefault(_num(stop.get('thread')), stop['seq'])
         except (ConvError, LinkError):
             pass       # a frozen game cannot answer: the stop column stays empty
