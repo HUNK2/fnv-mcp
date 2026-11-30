@@ -14,7 +14,7 @@ from engine_map import generate  # noqa: E402
 from fnv_mcp import envvars, fnv_link  # noqa: E402
 
 BRIDGE = Path(__file__).resolve().parents[1]
-NAME, VERSION = 'fnv-mcp', '0.5.0b1'
+NAME, VERSION = 'fnv-mcp', '0.5.2b'
 
 
 class VersionTests(unittest.TestCase):

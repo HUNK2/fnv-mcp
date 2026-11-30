@@ -1,9 +1,9 @@
 # Changelog
 
-## fnv-mcp 0.5.0b1 (0.5.0 beta 1) - 2026-11-27
+## fnv-mcp 0.5.2b (0.5.2 beta) - 2026-11-30
 
-The first version of the fork, and its first public beta. It is tested on one PC (Windows 11, the Steam game, with
-Mod Organizer 2 and without). The entries below this one are geck-mcp-nv's own history, by 2Shay.
+Everything since 0.5.0b1: one new tool (`fnv_shader`), 41 new actions on existing tools, a window title bar and
+mouse hotkey, and fixes from three rounds of an outside audit. Still tested on one PC.
 
 - **Five older-tool bugs from the 2026-11-30 live checks:** `fnv_run_script` no longer runs a script a second
   time when it ran and logged a script error (it retries with form ids only when the compile failed);
@@ -34,6 +34,11 @@ Mod Organizer 2 and without). The entries below this one are geck-mcp-nv's own h
   the native companion and the tool contract, plus the 25 open issues of rounds 3 and 4.
 - **`fnv_shader` (2026-11-28):** compiles HLSL with the game's shader compiler, adds screen effects with parameters
   and undo, lists and swaps the engine's own shaders, and exports the result as an xNVSE plugin or patched packages.
+
+## fnv-mcp 0.5.0b1 (0.5.0 beta 1) - 2026-11-27
+
+The first version of the fork, and its first public beta. It is tested on one PC (Windows 11, the Steam game, with
+Mod Organizer 2 and without). The entries below this one are geck-mcp-nv's own history, by 2Shay.
 
 - **README and release download (2026-11-27):** the README shows three pictures taken through the tools
   (`docs/images`), a table of what it needs and a safety section, and the release download carries the pictures.

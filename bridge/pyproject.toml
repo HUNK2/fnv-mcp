@@ -1,7 +1,7 @@
 [project]
 name = "fnv-mcp"
 # 0.5.0-beta.1 (decision D7), in its normalised Python form
-version = "0.5.0b1"
+version = "0.5.2b"
 description = "MCP tools for Fallout: New Vegas: the running game, the engine and the GECK"
 requires-python = ">=3.12"
 # Used directly by fnv_mcp (the rest come with mcp); requirements.lock.txt pins the whole tree, generated on

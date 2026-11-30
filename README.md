@@ -8,7 +8,7 @@ itself and the plugins that mod it.**
 *An agent built this camp in the running game. Seven `fnv_place` calls put the campfire and the six chairs on the
 ground in front of the Prospector Saloon, `fnv_camera` set the view and `fnv_photo` took the picture.*
 
-> **Beta (0.5.0b1).** It is tested on one PC: Windows 11 and the Steam game, with Mod Organizer 2 and without, and
+> **Beta (0.5.2b).** It is tested on one PC: Windows 11 and the Steam game, with Mod Organizer 2 and without, and
 > Claude Code as the client. It has not been set up on a second machine yet, so expect rough edges in setup. The
 > open problems are listed in [KNOWN-ISSUES.md](bridge/docs/KNOWN-ISSUES.md).
 
