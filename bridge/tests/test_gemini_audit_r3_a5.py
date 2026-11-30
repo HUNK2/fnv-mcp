@@ -39,6 +39,7 @@ class Camera(unittest.TestCase):
         live = mock.Mock()
         live.identity.return_value = {'pid': 1}
         live.changing.side_effect = RuntimeError('CONTROL_READ_ONLY')
+        live.u32s.return_value = [0]          # no player: both FOVs read as None (fnv_eyes.fovs)
         eyes = fnv_eyes.EyesTools(live)
         eyes.fly_state = lambda: {'fly': False}
         eyes.camera = lambda: SimpleNamespace(fov=75.0)
