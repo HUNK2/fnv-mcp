@@ -709,7 +709,7 @@ class DataTools:
         return next((f['value'] for f in record['fields'] if f['tag'] == 'SCTX' and isinstance(f.get('value'), str)), None)
 
     # ------------------------------------------------------------------ fnv_scripts_compile
-    def compile_spec_scripts(self, only=None):
+    def compile_spec_scripts(self, only=None, accept_layout_change=False):
         """Compile the project spec's scripts with the running game and store them in geck-mcp-nv's compiled-script
         cache (state/scripts/<project>.json), so its builder emits compiled scripts without GECK.
 
@@ -718,7 +718,11 @@ class DataTools:
         statement before compiling, so the first 4 bytes are dropped to get GECK's layout; runtime form ids are
         mapped back to the plugin's master-relative ids. Each entry is checked with the builder's own
         verify_script and carries an in-game provenance; the builder reuses it only while the sources, spec and
-        build inputs stay the same (its compile context)."""
+        build inputs stay the same (its compile context).
+
+        A script whose variables were inserted, removed or reordered since its cached compile is not cached (saves
+        restore variables by index): the result names the old and new order with a Next line, and
+        accept_layout_change=True caches the new order anyway."""
         from .authoring import Authoring, atomic_write
         from .esp import generic, scripts as esp_scripts
         live = self.live
@@ -781,7 +785,21 @@ class DataTools:
             entry_compiled = [(tag, value.hex()) for tag, value in subs]
             candidate = {'formId': form_id, 'type': stype, 'text': text, 'compiledSize': len(scda), 'compiled': entry_compiled}
             try:
-                proof = esp_scripts.verify_script(candidate, text, stype, form_id, prior=cache.get(edid))
+                try:
+                    proof = esp_scripts.verify_script(candidate, text, stype, form_id, prior=cache.get(edid))
+                except esp_scripts.LayoutChanged as e:
+                    if not accept_layout_change:
+                        results[edid] = {
+                            'compiled': True, 'cached': False,
+                            'reason': 'the variable layout changed since the cached compile',
+                            'layout': {'cached': e.order(e.old), 'now': e.order(e.new)},
+                            'next': 'Saves restore script variables by index, so a save made with the cached order '
+                                    'gives its values to other variables (fnv_save_inspect check shows which). Keep '
+                                    'the cached order and add new variables at the end, or, when no save matters, '
+                                    'run fnv_scripts_compile only=["%s"] accept_layout_change=true. Until then '
+                                    'fnv_spec build emits this script uncompiled.' % edid}
+                        continue
+                    proof = esp_scripts.verify_script(candidate, text, stype, form_id)
             except ValueError as e:
                 results[edid] = {'compiled': True, 'cached': False, 'reason': 'builder verification failed: %s' % e}
                 continue
@@ -807,9 +825,14 @@ class DataTools:
             path = esp_scripts.cache_path(self.project.state_dir, spec['project_id'])
             path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write(path, (json.dumps(cache, indent=1, sort_keys=True) + '\n').encode())
+        held = [k for k, r in results.items() if r.get('layout')]
+        steps = []
+        if changed:
+            steps.append('Rebuild (fnv_spec build) to include the compiled scripts, then fnv_install and restart.')
+        if held:
+            steps.append('Not cached, the variable layout changed: %s (see that script\'s next).' % ', '.join(held))
         return {'scripts': results, 'cache': str(esp_scripts.cache_path(self.project.state_dir, spec['project_id'])),
-                'next': 'Rebuild (fnv_spec build) to include the compiled scripts, then fnv_install and restart.'
-                if changed else None}
+                'next': ' '.join(steps) or None}
 
     def _compile_result_scripts(self, spec, receipt, relative, context, only=None):
         """Dialogue result scripts (a line's "result"): compiled by the game inside a one-block wrapper

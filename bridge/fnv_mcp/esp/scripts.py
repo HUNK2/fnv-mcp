@@ -29,6 +29,18 @@ def normalized(text):
     return text.replace(b'\r\n', b'\n').replace(b'\r', b'\n')
 
 
+class LayoutChanged(ValueError):
+    """The variables' indices differ from the cached compile. Saves restore script variables by index
+    (ScriptLocals::LoadGame 0x005A9950), so a save made with the old order gives values to other variables."""
+
+    def __init__(self, old, new):
+        super().__init__('Existing semantic variable indices changed')
+        self.old, self.new = old, new
+
+    def order(self, layout):
+        return [name for name, _, _ in sorted(layout, key=lambda v: v[1])]
+
+
 def semantic_layout(compiled):
     # Format reference: TES5Edit Core/wbDefinitionsFNV.pas, wbSLSD/wbSCHRReq.
     # Independent reader: compare index/name/type, never the 19 unused SLSD bytes.
@@ -88,7 +100,7 @@ def verify_script(got, text, stype, formid, prior=None):
     if any(value not in indices for tag, value in refs if tag == 'SCRV'):
         raise ValueError('SCRV references unknown local variable')
     if prior and semantic_layout(prior['compiled']) != layout:
-        raise ValueError('Existing semantic variable indices changed')
+        raise LayoutChanged(semantic_layout(prior['compiled']), layout)
     return {'layout': layout, 'references': refs,
             'bytecodeSha256': hashlib.sha256(fields['SCDA'][0]).hexdigest()}
 

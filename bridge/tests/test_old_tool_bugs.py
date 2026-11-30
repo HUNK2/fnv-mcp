@@ -47,5 +47,74 @@ class TestSaveDeleteTests(unittest.TestCase):
         self.assertEqual(self.agent.test_save('delete', 'none'), {'removed': [], 'changed': False})
 
 
+class ScriptsCompileLayoutTests(unittest.TestCase):
+    """Bug 5: fnv_scripts_compile refused to cache a script whose variables were reordered ("Existing semantic
+    variable indices changed") with no Next line, and the top-level next was null; the only way on was to move the
+    cache file aside by hand."""
+
+    def setUp(self):
+        from unittest import mock
+        from fnv_mcp.fnv_data import DataTools
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.source = root / 'TestScript.txt'
+        spec = {'plugin': 'Test.esp', 'masters': ['FalloutNV.esm'], 'project_id': 'p1',
+                'records': {'TestScript': {'type': 'SCPT', 'script_type': 'quest', 'source': 'TestScript.txt'}}}
+        authoring = SimpleNamespace(spec_path=root / 'spec.json', load_spec=lambda: spec,
+                                    receipt=lambda: {'formIds': {'TestScript': '01000800'}},
+                                    compile_context=lambda s: 'ctx')
+        patcher = mock.patch('fnv_mcp.authoring.Authoring', lambda project: authoring)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        game = SimpleNamespace(loaded_plugins=lambda: [{'name': 'FalloutNV.esm', 'index': '00'},
+                                                       {'name': 'Test.esp', 'index': '05'}])
+        live = SimpleNamespace(in_game=lambda: None, game=game, link=SimpleNamespace(hello={'pid': 1}))
+        self.data = DataTools(SimpleNamespace(state_dir=root / 'state'), live)
+        self.data._compile_result_scripts = lambda *a, **k: {}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def compile(self, names, **kw):
+        self.source.write_text('scn TestScript\n' + ''.join('float %s\n' % n for n in names) +
+                               'begin GameMode\nend\n')
+        variables = [{'index': i + 1, 'name': n, 'type': 'float'} for i, n in enumerate(names)]
+        self.data.compile_ingame = lambda text, include_bytecode=True: {
+            'compiled': True, 'bytecode': (b'\x1d\0\0\0\x1d\0\0\0' + b'\x11\0\0\0').hex(),
+            'variables': variables, 'references': []}
+        return self.data.compile_spec_scripts(**kw)
+
+    def test_a_reordered_script_says_why_and_what_next(self):
+        first = self.compile(['a', 'b'])
+        self.assertTrue(first['scripts']['TestScript']['cached'])
+        held = self.compile(['b', 'a'])
+        row = held['scripts']['TestScript']
+        self.assertFalse(row['cached'])
+        self.assertEqual(row['layout'], {'cached': ['a', 'b'], 'now': ['b', 'a']})
+        self.assertIn('accept_layout_change=true', row['next'])
+        self.assertIn('TestScript', held['next'])
+        from fnv_mcp.esp import scripts as esp_scripts
+        cache = esp_scripts.load_cache(self.data.project.state_dir, 'p1')
+        self.assertEqual(esp_scripts.LayoutChanged.order(None, esp_scripts.semantic_layout(
+            cache['TestScript']['compiled'])), ['a', 'b'])        # the last good entry is kept
+
+    def test_accept_layout_change_caches_the_new_order(self):
+        self.compile(['a', 'b'])
+        out = self.compile(['b', 'a'], accept_layout_change=True)
+        self.assertTrue(out['scripts']['TestScript']['cached'])
+        self.assertIn('fnv_spec build', out['next'])
+        from fnv_mcp.esp import scripts as esp_scripts
+        cache = esp_scripts.load_cache(self.data.project.state_dir, 'p1')
+        self.assertEqual(esp_scripts.LayoutChanged.order(None, esp_scripts.semantic_layout(
+            cache['TestScript']['compiled'])), ['b', 'a'])
+
+    def test_another_verification_failure_is_still_refused(self):
+        self.compile(['a', 'b'])
+        self.source.write_text('scn TestScript\nfloat a\nbegin GameMode\nend\n')
+        out = self.data.compile_spec_scripts(accept_layout_change=True)   # game says a, b; source declares a only
+        self.assertFalse(out['scripts']['TestScript']['cached'])
+        self.assertIn('builder verification failed', out['scripts']['TestScript']['reason'])
+
+
 if __name__ == '__main__':
     unittest.main()
