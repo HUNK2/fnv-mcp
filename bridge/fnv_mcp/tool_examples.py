@@ -265,11 +265,11 @@ ACTIONS = {
         'report': 'The hits so far, grouped by culprit.',
         'form': 'The change flags the game sets on a form meanwhile, with the function that set each.'},
     'fnv_camera': {
-        'get': 'Camera position, yaw, pitch, field of view and view mode.',
-        'set': 'A free camera at a position, looking a direction or at a reference.',
+        'get': 'Camera position, yaw, pitch, world and first-person field of view, and view mode.',
+        'set': 'A free camera at a position, looking a direction or at a reference; fov sets the world FOV.',
         'orbit': 'A camera around a reference, looking at its centre.',
         'pov': 'Switch to first or third person.',
-        'restore': "Back to the player's own view."},
+        'restore': "Back to the player's own view and both fields of view."},
     'fnv_cell_grid': {
         'grid': 'The loaded cells, each with why it is loaded.',
         'reset': "Will a cell reset on its next load, by the engine's rule; force=true marks it.",
@@ -682,7 +682,10 @@ ACTIONS = {
         'capture_mouse': 'Give the mouse back to the game.',
         'unpause': 'Close the pause menu.',
         'background': 'Keep the game running when its window loses focus.',
-        'foreground': 'Pause on focus loss again.'},
+        'foreground': 'Pause on focus loss again.',
+        'border': 'Give the windowed game a title bar and turn on the free-mouse hotkey.',
+        'borderless': 'Remove the title bar again.',
+        'hotkey': 'Set or turn off the key that frees and recaptures the mouse.'},
     'fnv_world_edit': {
         'move': 'Move a reference to a position.',
         'rotate': 'Set the angles of a reference, in degrees.',

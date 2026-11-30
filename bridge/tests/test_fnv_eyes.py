@@ -114,6 +114,7 @@ class FakeLive:
         self.lines = []
         self.values_map = {}
         self.journal = SimpleJournal()
+        self.fov_applies = True
 
     def put(self, addr, data):
         for k, b in enumerate(data):
@@ -145,6 +146,10 @@ class FakeLive:
         if line.startswith('tfc'):
             osg = self.u32s([fnv_eyes.OS_GLOBALS])[0]
             self.mem[osg + fnv_eyes.FLY_FLAG] = 0 if self.mem.get(osg + fnv_eyes.FLY_FLAG) else 1
+        if line.startswith('fov ') and self.fov_applies:
+            # the console fov: world, first person; a missing second argument becomes 75 (Cmd_SetFOV)
+            args = [float(a) for a in line.split()[1:]]
+            self.put(PLAYER + 0x670, struct.pack('<2f', args[0], args[1] if len(args) > 1 else 75.0))
         return {'accepted': True, 'output': []}
 
     def values(self, exprs, ref=0):
@@ -184,7 +189,8 @@ def world():
     live = FakeLive()
     live.put32(fnv_eyes.SCENE_GRAPH, SG)
     live.put32(SG + fnv_eyes.SG_CAMERA, CAM)
-    live.put(SG + fnv_eyes.SG_FOV, struct.pack('<f', 75.0))
+    live.put(SG + 0xBC, struct.pack('<f', 55.0))      # the FOV pushed last in a frame: the first-person one
+    live.put(PLAYER + 0x670, struct.pack('<2f', 75.0, 55.0))    # the player: world FOV, first-person FOV
     cam = camera_looking(0.0, 0.0, (10.0, 20.0, 30.0))
     live.put(CAM + fnv_eyes.CAM_ROT, struct.pack('<9f', *cam.rotate))
     live.put(CAM + fnv_eyes.CAM_POS, struct.pack('<3f', *cam.position))
@@ -203,9 +209,54 @@ class CameraToolTests(unittest.TestCase):
         out = eyes.get()
         self.assertEqual(out['position'], [10.0, 20.0, 30.0])
         self.assertAlmostEqual(out['yaw'], 0.0, places=1)
-        self.assertEqual(out['fov'], 75.0)
+        self.assertEqual(out['fov'], 75.0)                 # the world FOV, not the scene graph's 55
+        self.assertEqual(out['firstPersonFov'], 55.0)
         self.assertFalse(out['firstPerson'])
         self.assertFalse(out['fly'])
+
+    def test_set_fov_keeps_the_first_person_fov(self):
+        live = world()
+        eyes = EyesTools(live, sleep=lambda s: None)
+        out = eyes.set(fov=40)
+        self.assertIn('fov 40.0 55.0', live.lines)
+        self.assertEqual(struct.unpack('<2f', live.reads([(PLAYER + 0x670, 8)])[0]), (40.0, 55.0))
+        self.assertEqual(out['fov'], 40.0)
+        self.assertEqual(out['firstPersonFov'], 55.0)
+
+    def test_set_fov_checks_the_read_back(self):
+        live = world()
+        live.fov_applies = False
+        with self.assertRaises(LiveError) as cm:
+            EyesTools(live, sleep=lambda s: None).set(fov=40)
+        self.assertEqual(cm.exception.code, 'FOV_NOT_SET')
+
+    def test_restore_puts_both_fovs_back(self):
+        live = world()
+        eyes = EyesTools(live, sleep=lambda s: None)
+        eyes.set(fov=40)
+        live.put(PLAYER + 0x674, struct.pack('<f', 60.0))     # someone changed the first-person FOV meanwhile
+        out = eyes.restore()
+        self.assertEqual(live.lines[-1], 'fov 75.0 55.0')
+        self.assertEqual(struct.unpack('<2f', live.reads([(PLAYER + 0x670, 8)])[0]), (75.0, 55.0))
+        self.assertEqual((out['fov'], out['firstPersonFov']), (75.0, 55.0))
+
+    def test_the_journal_entry_keeps_both_fovs(self):
+        live = world()
+        EyesTools(live, sleep=lambda s: None).set(fov=40)
+        [entry] = [e for e in live.journal.entries() if e['kind'] == 'camera']
+        self.assertEqual((entry['undo']['fov'], entry['undo']['firstPersonFov']), (75.0, 55.0))
+
+    def test_orbit_fit_uses_the_world_fov(self):
+        live = world()
+        ref, render, root, bound = 0x7000, 0x7100, 0x7200, 0x7300
+        live.put32(ref + fnv_eyes.REF_RENDER, render)
+        live.put32(render + fnv_eyes.RENDER_ROOT, root)
+        live.put32(root + fnv_eyes.NODE_BOUND, bound)
+        live.put(bound, struct.pack('<4f', 0.0, 400.0, 0.0, 40.0))
+        out = EyesTools(live, sleep=lambda s: None).orbit('7000', fit=True, relative=False)
+        half_h = math.radians(75.0) / 2
+        half_v = math.atan(math.tan(half_h) * 720 / 1280)
+        self.assertAlmostEqual(out['distance'], 40.0 / math.sin(min(half_h, half_v)) * 1.1, delta=0.1)
 
     def test_set_turns_fly_on_writes_the_pose_and_restore_turns_it_off(self):
         live = world()

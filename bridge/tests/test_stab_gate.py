@@ -66,6 +66,9 @@ MUTATING_CASES = {
     ('fnv_shader', 'effect_remove'): {'action': 'effect_remove', 'name': 'x'},
     ('fnv_shader', 'replace'): {'action': 'replace', 'name': 'x', 'source': 'float4 main() : COLOR0 { return 0; }'},
     ('fnv_shader', 'restore'): {'action': 'restore', 'name': 'all'},
+    ('fnv_window', 'border'): {'action': 'border'},               # loads the bundled window module (2026-11-28)
+    ('fnv_window', 'borderless'): {'action': 'borderless'},
+    ('fnv_window', 'hotkey'): {'action': 'hotkey', 'hotkey': 'ctrl+f11'},
     ('fnv_snapshot', '*'): {'name': 'x', 'items': [{'console': 'player.kill'}]},
     ('fnv_systems', 'formula'): {'action': 'formula', 'name': 'x'},
     ('fnv_systems', 'sweep'): {'action': 'sweep', 'name': 'x'},

@@ -1,7 +1,11 @@
 """Plan 2 wave 3, eyes: fnv_camera, fnv_look, fnv_photo, fnv_hud, fnv_visibility.
 
 Facts checked in the game (1.4.0.525, 2026-11-11):
-- World scene graph *(0x011DEB7C): +0xAC the NiCamera, +0xBC the world FOV (float, degrees).
+- World scene graph *(0x011DEB7C): +0xAC the NiCamera. (+0xBC holds the FOV pushed last in a frame, which is the
+  first-person one, 55 by default: it is not the world FOV.)
+- FOV, on the player *(0x011DEA3C) (checked 2026-11-28): +0x670 the world FOV, +0x674 the first-person FOV (degrees;
+  `fov 75 60` set 75.0 and 60.0 there). The console `fov <world> <first person>` sets both; a missing second
+  argument becomes 75, so the first-person FOV is always passed.
 - NiCamera: +0x68 world rotate (3x3, row-major; column 0 is the view direction, column 2 points right),
   +0x8C world position, +0x9C world-to-clip 4x4 (row 0 = x, row 1 = y, row 3 = w), +0xDC frustum
   (left, right, top, bottom, near, far).
@@ -32,7 +36,8 @@ PLAYER = 0x011DEA3C
 OS_GLOBALS = 0x011DEA0C
 HUD = 0x011D96C0
 QUEUE_UI_MESSAGE = 0x007052F0
-SG_CAMERA, SG_FOV = 0xAC, 0xBC
+SG_CAMERA = 0xAC
+PLAYER_WORLD_FOV, PLAYER_FIRST_FOV = 0x670, 0x674
 CAM_ROT, CAM_POS, CAM_CLIP, CAM_FRUSTUM = 0x68, 0x8C, 0x9C, 0xDC
 FLY_FLAG = 6
 FLY_POSE = 0x7E0            # yaw, pitch, x, y, z
@@ -210,6 +215,18 @@ def fly_on(live):
     return bool(flag[0]) if flag else None      # None: unreadable, not "off"
 
 
+def fovs(live):
+    """(world FOV, first-person FOV) from the player, read now; (None, None) when there is no player."""
+    player = live.u32s([PLAYER])[0]
+    raw = live.reads([(player + PLAYER_WORLD_FOV, 8)])[0] if player else None
+    return struct.unpack('<2f', raw) if raw and len(raw) == 8 else (None, None)
+
+
+def fov_line(world, first):
+    """The console line that sets the world FOV and keeps the first-person one."""
+    return 'fov %s %s' % (round(float(world), 2), round(float(first), 2))
+
+
 def hud_hidden(live):
     """HUD and menus hidden by tm, read now."""
     flag = live.reads([(MENUS_SHOWN_FLAG, 1)])[0]
@@ -222,7 +239,7 @@ class EyesTools:
         self.agent = agent
         self.engine_ai = engine_ai
         self.sleep = sleep
-        self.saved = None          # camera state before the first change: {'pid', 'fly', 'pose', 'fov'}
+        self.saved = None          # camera state before the first change: {'pid', 'fly', 'pose', 'fov', 'firstPersonFov'}
         self._screen = None
 
     @property
@@ -249,7 +266,7 @@ class EyesTools:
         sg = self.live.u32s([SCENE_GRAPH])[0]
         if not sg:
             raise LiveError('NO_CAMERA', 'The world scene graph does not exist yet: load a game first')
-        raw_sg = self.live.reads([(sg + SG_CAMERA, 0x14)])[0]
+        raw_sg = self.live.reads([(sg + SG_CAMERA, 4)])[0]
         cam = _u32(raw_sg, 0)
         if not cam:
             raise LiveError('NO_CAMERA', 'The world scene graph has no camera')
@@ -259,7 +276,7 @@ class EyesTools:
         clip = _f(raw, CAM_CLIP - CAM_ROT, 16)
         frustum = _f(raw, CAM_FRUSTUM - CAM_ROT, 6)
         width, height = self.screen_size()
-        return Camera(position, rotate, clip, frustum, _f(raw_sg, SG_FOV - SG_CAMERA), width, height)
+        return Camera(position, rotate, clip, frustum, fovs(self.live)[0], width, height)
 
     def _saved_undone(self):
         """The saved state's journal entry was undone (fnv_undo / fnv_undo all=true ran its undo): the camera is no
@@ -299,10 +316,13 @@ class EyesTools:
         cam = self.camera()
         yaw, pitch = cam.angles()
         fly = self.fly_state()
+        first = fovs(self.live)[1]
         return {'position': [_r(v) for v in cam.position], 'yaw': _r(yaw, 2), 'pitch': _r(pitch, 2),
-                'fov': _r(cam.fov, 2), 'firstPerson': not fly['thirdPerson'], 'fly': fly['fly'],
-                'screen': [cam.width, cam.height], 'savedByUs': self.saved is not None, 'changed': False,
+                'fov': _r(cam.fov, 2), 'firstPersonFov': _r(first, 2), 'firstPerson': not fly['thirdPerson'],
+                'fly': fly['fly'], 'screen': [cam.width, cam.height], 'savedByUs': self.saved is not None,
+                'changed': False,
                 'uses': ['scene graph 0x011DEB7C camera +0xAC (checked live)', 'NiCamera world transform',
+                         'player +0x670 world FOV, +0x674 first-person FOV (checked live)',
                          'OSGlobals +6 fly flag', 'player +0x64A third person']}
 
     # ================================================================ camera control
@@ -311,12 +331,14 @@ class EyesTools:
         if self.saved and self.saved.get('pid') == pid and not self._saved_undone():
             return
         state = self.fly_state()
-        saved = {'pid': pid, 'fly': state['fly'], 'pose': state.get('pose'), 'fov': self.camera().fov}
+        world, first = fovs(self.live)
+        saved = {'pid': pid, 'fly': state['fly'], 'pose': state.get('pose'), 'fov': world, 'firstPersonFov': first}
         self.live.changing('camera')       # may refuse: self.saved is only set once it has not
-        # The undo sets the fly camera off; it reads the flag first, so it never toggles blind (R7).
+        # The undo sets the fly camera off; it reads the flag first, so it never toggles blind (R7). It puts both
+        # FOVs back.
         entry = self.live.journal.add({'kind': 'camera', 'saved': saved,
-                                       'undo': {'op': 'fly_set', 'on': state['fly'],
-                                                'fov': round(saved['fov'], 2) if saved['fov'] else None}})
+                                       'undo': {'op': 'fly_set', 'on': state['fly'], 'fov': _r(world, 2),
+                                                'firstPersonFov': _r(first, 2)}})
         saved['journalId'] = (entry or {}).get('id')
         self.saved = saved
 
@@ -356,12 +378,26 @@ class EyesTools:
         if not result.get('ok'):
             raise LiveError('MEMORY_UNWRITABLE', 'Cannot write the fly pose (%s)' % result.get('error'), result)
 
-    def _set_fov(self, fov):
+    def _set_fov(self, fov, first=None):
+        """Set the world FOV with the console `fov`, keeping the first-person FOV (or setting it to `first`), and
+        check both on the player afterwards."""
         if fov is None:
             return
         if not 10 <= float(fov) <= 150:
             raise ValueError('fov is 10..150 degrees')
-        self.live.console('fov %s' % round(float(fov), 2))
+        if first is None:
+            first = fovs(self.live)[1]
+        if not first:
+            raise LiveError('FOV_UNREADABLE', 'Cannot read the first-person FOV on the player, so the world FOV is '
+                            'not set (the console fov would reset the first-person FOV to 75)')
+        line = fov_line(fov, first)
+        self.live.console(line)
+        world_now, first_now = fovs(self.live)
+        if world_now is None or abs(world_now - round(float(fov), 2)) > 0.01 or \
+                abs(first_now - round(float(first), 2)) > 0.01:
+            raise LiveError('FOV_NOT_SET', 'The console line %r did not set the FOV: the player now has world FOV %s '
+                            'and first-person FOV %s' % (line, _r(world_now, 2), _r(first_now, 2)),
+                            {'line': line, 'fov': _r(world_now, 2), 'firstPersonFov': _r(first_now, 2)})
 
     def ref_bound(self, ref):
         """(centre, radius, ptr) of a reference's 3D bound; falls back to its position plus a default size."""
@@ -417,7 +453,9 @@ class EyesTools:
         heading = self.live.values(['GetAngle Z'], r['ptr'])[0] or 0.0 if relative else 0.0
         cam_yaw = ((heading or 0.0) + (yaw if yaw is not None else 180.0)) % 360.0
         if fit or distance is None:
-            fov = self.camera().fov
+            fov = self.camera().fov            # the world FOV (player +0x670)
+            if not fov:
+                raise LiveError('FOV_UNREADABLE', 'Cannot read the world FOV on the player: pass distance instead')
             width, height = self.screen_size()
             half_h = math.radians(fov) / 2
             half_v = math.atan(math.tan(half_h) * height / width)
@@ -470,8 +508,11 @@ class EyesTools:
                 self._write_pose(pose['position'], pose['yaw'], pose['pitch'])
         else:
             self._fly(False)
-        if saved.get('fov') and abs(self.camera().fov - saved['fov']) > 0.01:
-            self._set_fov(saved['fov'])
+        world, first = fovs(self.live)
+        want_first = saved.get('firstPersonFov') or first
+        if saved.get('fov') and world is not None and (abs(world - saved['fov']) > 0.01 or
+                                                       abs(first - want_first) > 0.01):
+            self._set_fov(saved['fov'], want_first)
         self._frames(2)
         out = self.get()
         out.update(restored=True, changed=True)

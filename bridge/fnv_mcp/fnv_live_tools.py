@@ -55,7 +55,8 @@ MUTATING_ACTIONS = {
     'fnv_snapshot': '*',                          # diff captures again when after is left out
     'fnv_warnings': {'capture'},                  # start/stop hooks the engine's Warning function (W3)
     # game memory and the pause menu (W3); background loads the bundled nopause module, foreground unloads it
-    'fnv_window': {'release_mouse', 'capture_mouse', 'unpause', 'background', 'foreground'},
+    'fnv_window': {'release_mouse', 'capture_mouse', 'unpause', 'background', 'foreground', 'border', 'borderless',
+                   'hotkey'},
     # screen effects and engine shader swaps change what the game draws; restore and remove undo them
     'fnv_shader': {'effect_add', 'effect_set', 'effect_remove', 'replace', 'restore'},
     'fnv_systems': {'formula', 'sweep', 'barter'},
@@ -239,7 +240,7 @@ FNV_LIVE_TOOLS = {
     'fnv_scene_graph': ('read', "a ref's 3D node tree: transforms, geometry, shaders, texture paths, controllers"),
     'fnv_vats_odds': ('read', 'VATS hit chance per target and limb from the game formula, term by term, with perks; '
                               'the VATS command queue and mode'),
-    'fnv_window': ('control', 'free or recapture the mouse (DirectInput background mode), close the pause menu, persist it'),
+    'fnv_window': ('control', 'free or recapture the mouse (DirectInput background mode), a title bar and a free-mouse hotkey, close the pause menu, persist it'),
     # naming from the running game (NAMING-PLAN N1-N3)
     'fnv_probe': ('act', 'count calls of thousands of functions at once (entry jumps, vtable slots, call sites): plan, install, read, remove'),
     'fnv_atlas': ('act', 'run scripted game actions with doses against the probe set: which functions run per action, and how often'),
@@ -899,10 +900,10 @@ def register(server, project, annotations, result_type, maintain=False, offline=
     @server.tool(annotations=read)
     async def fnv_refs_near(radius: Annotated[float, Field(gt=0, le=100000)] = 2000.0,
                             form_type: Annotated[int, Field(ge=0, le=255)] = 0,
-                            base: Annotated[str, Field(max_length=10)] | None = None,
+                            base: Annotated[str, Field(max_length=200)] | None = None,
                             limit: Annotated[int, Field(ge=1, le=300)] = 50) -> result_type:
         """References around the player within `radius` game units (xNVSE GetRefs, the player's cell and loaded
-        neighbours), nearest first; filter by form type code (42 NPC, 43 creature...) or base form id."""
+        neighbours), nearest first; filter by form type code (42 NPC, 43 creature...) or base form."""
         return await invoke('fnv_refs_near', lambda: live.refs_near(radius, form_type, limit, base))
 
     @server.tool(annotations=read)
@@ -1926,14 +1927,15 @@ def register(server, project, annotations, result_type, maintain=False, offline=
 
     @server.tool(annotations=control)
     async def fnv_window(action: Literal['status', 'release_mouse', 'capture_mouse', 'unpause', 'background',
-                                         'foreground'] = 'status',
-                         persist: bool | None = None) -> result_type:
-        """The game window and the mouse: release_mouse frees the cursor while the game runs (DirectInput background
-        mode); capture_mouse undoes it; unpause closes the pause menu (it opens on focus loss); background: focus loss
-        no longer opens it (until foreground or the game ends). persist=true writes bBackground Mouse=1 to the dev
-        profile's Fallout.ini (false undoes it); it works without the game."""
+                                         'foreground', 'border', 'borderless', 'hotkey'] = 'status',
+                         persist: bool | None = None,
+                         hotkey: str | None = None) -> result_type:
+        """The game window and the mouse: release_mouse frees the cursor (DirectInput background mode), capture_mouse
+        takes it back; unpause closes the pause menu; background: focus loss no longer opens it (foreground undoes).
+        border: a title bar on the windowed game (borderless removes it) and a free-mouse hotkey (ctrl+f11; hotkey
+        sets it). persist writes Fallout.ini, also without the game."""
         # persist writes Fallout.ini in the dev profile: FULL_ONLY_ACTIONS 'persist' (Y6); other actions are act anyway
-        return await invoke('fnv_window', lambda: world.window(action, persist), 'control',
+        return await invoke('fnv_window', lambda: world.window(action, persist, hotkey), 'control',
                             action='persist' if action == 'status' and persist is not None else action)
 
     # ------------------------------------------------------------------ naming from the running game
@@ -2455,12 +2457,12 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                          distance: Annotated[float, Field(gt=0, le=20000)] | None = None,
                          fit: bool = False, fov: Annotated[float, Field(ge=10, le=150)] | None = None,
                          view: Literal['first', 'third'] | None = None, freeze: bool = True) -> result_type:
-        """The camera. get: position, yaw (0 = north, clockwise), pitch (positive looks down), FOV, first/third
-        person, fly mode. set: a free camera at position (default: where it is) with yaw/pitch or look_at a ref; fov
-        changes the world FOV; freeze (default true) stops the world while the camera is free. orbit ref: around a
-        reference looking at its centre; yaw is relative to the reference's heading (180 = in front of it, 0 =
-        behind), pitch is the look-down angle, distance or fit=true (from its size and the FOV). pov view=first|third.
-        restore: back to the player's own view. Cells load around the player, not the camera."""
+        """The camera. get: position, yaw (0 = north, clockwise), pitch (positive looks down), world and
+        first-person FOV, first/third person, fly mode. set: a free camera at position (default: where it is) with
+        yaw/pitch or look_at a ref; fov changes the world FOV; freeze (default true) stops the world while the camera
+        is free. orbit ref: around a reference looking at its centre; yaw is relative to the reference's heading (180
+        = in front of it, 0 = behind), pitch is the look-down angle, distance or fit=true (from its size and the FOV).
+        pov view=first|third. restore: back to the player's own view. Cells load around the player, not the camera."""
         is_read = action == 'get'
         args = {'position': position, 'yaw': yaw, 'pitch': pitch, 'look_at': look_at, 'ref': ref,
                 'distance': distance, 'fit': fit, 'fov': fov, 'view': view, 'freeze': freeze}

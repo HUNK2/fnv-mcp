@@ -114,7 +114,7 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                 'distance': "For action=orbit: distance from the reference's centre in game units. Omit it and use "
                             'fit=true to derive it.',
                 'fit': "For action=orbit: if true, choose the distance from the reference's size and the FOV.",
-                'fov': 'Field of view in degrees; changes the world FOV when given.',
+                'fov': 'For action=set: world FOV in degrees (first-person FOV kept).',
                 'view': 'For action=pov: switch to first or third person.',
                 'freeze': 'For action=set: if true (default) the world is stopped while the camera is free.'},
  'fnv_class': {'class_name': 'The engine class name, such as Actor, TESObjectREFR or BaseProcess.',
@@ -618,7 +618,7 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
  'fnv_refs_near': {'radius': 'Distance from the player in game units, above 0 up to 100000. Default 2000.',
                    'form_type': 'Only references of this form type code, such as 42 (NPC) or 43 (creature). 0 '
                                 '(default) means all types.',
-                   'base': 'Only references of this base form, as a form id such as 0x00015038.',
+                   'base': 'Only references of this base form (form id or EditorID).',
                    'limit': 'Maximum number of references returned, nearest first, 1 to 300. Default 50.'},
  'fnv_render': {'action': 'toggle (a console render toggle), imagespace (apply or remove a modifier), shaders (reload '
                           'shaders), lights, sky, imagespace_state or lighting.',
@@ -898,10 +898,9 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                'keep_unpaused': 'If true (default), the game is kept running while sampling.',
                'frames': 'If set, sample frame by frame inside the game for this many frames instead of by time.',
                'every': 'With frames: take a sample every this many frames. Default 1.'},
- 'fnv_window': {'action': 'status (default), release_mouse (free the cursor while the game runs), capture_mouse, '
-                          'unpause (close the pause menu), background (no pause on focus loss) or foreground.',
-                'persist': "If true, write bBackground Mouse=1 to the dev profile's Fallout.ini so every launch leaves "
-                           'the mouse free; false removes it. Omitted changes nothing.'},
+ 'fnv_window': {'action': 'What to do (the description says each); status by default.',
+                'hotkey': 'For hotkey or border: the free-mouse key, as ctrl+f11 (default) or f10; off stops it.',
+                'persist': "true: bBackground Mouse=1 in the dev profile's Fallout.ini; false removes it."},
  'fnv_world_edit': {'action': 'Edit to make: move, rotate, scale, transform (any of these), enable, disable, delete, '
                               'duplicate, weather (force or release), imagespace (start a modifier), imagespace_stop.',
                     'position': 'For move/transform: [x, y, z] in game units. A null entry keeps that axis unchanged.',

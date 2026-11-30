@@ -200,5 +200,51 @@ class BuildTests(unittest.TestCase):
             self.assertIn(fragment, str(caught.exception))
 
 
+class CellWaterBuild(unittest.TestCase):
+    """A cell's water type is a reference like any other: "@EditorID" of a WATR record, or a FormID."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        with gzip.open(root / 'FalloutNV.esm.json.gz', 'wt') as s:
+            json.dump({'master': 'FalloutNV.esm', 'entries': {
+                'ULBathhouseWaterType': ['WATR', '0011CB36', None, None],
+                'Varmint': ['WEAP', '000E3778', 'Varmint Rifle', None]}}, s)
+        self.index = MasterIndex([root / 'FalloutNV.esm.json.gz'])
+        self.map_path = root / 'formids.json'
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def spec(self, water):
+        return {'schema': 1, 'project_id': 'pool', 'plugin': 'Pool.esp', 'masters': ['FalloutNV.esm'],
+                'records': {}, 'cells': {'PoolRoom': {'name': 'Pool', 'water': water}}}
+
+    def cell(self, water):
+        data, _ = build.build(self.spec(water), FormIdMap(self.map_path, 'Pool.esp'), self.index)
+        return next(r for r, _ in codec.parse(data).records() if r.type == 'CELL')
+
+    def test_water_type_by_editor_id_becomes_xcwt(self):
+        cell = self.cell({'type': '@ULBathhouseWaterType'})
+        self.assertEqual(cell.get('XCWT').hex(), '36cb1100')
+        self.assertEqual(cell.get('DATA'), b'\x03')
+
+    def test_water_type_by_form_id(self):
+        self.assertEqual(self.cell({'type': '0011CB36'}).get('XCWT').hex(), '36cb1100')
+
+    def test_water_without_a_type_writes_no_xcwt(self):
+        cell = self.cell({'height': -80})
+        self.assertIsNone(cell.get('XCWT'))
+        self.assertEqual(cell.get('XCLW').hex(), '0000a0c2')
+
+    def test_a_water_type_that_is_not_a_water_record_is_refused(self):
+        for water, fragment in (({'type': '@Varmint'}, 'expected WATR'), ({'type': '@NoSuchWater'}, 'unresolved'),
+                                ({'type': 7.5}, 'cells.PoolRoom.water.type')):
+            with self.subTest(water=water), self.assertRaises(SpecError) as caught:
+                self.cell(water)
+            self.assertIn('cells.PoolRoom.water.type', str(caught.exception))
+            self.assertIn(fragment, str(caught.exception))
+
+
 if __name__ == '__main__':
     unittest.main()

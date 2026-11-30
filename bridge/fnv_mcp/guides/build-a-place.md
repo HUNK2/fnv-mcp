@@ -48,6 +48,14 @@ game, so it needs `fnv.engine_control` `"full"`. Every placement is journaled: `
   and undoable but are not exported: use `fnv_place` for what you want to keep.
 - A form from `fnv_form action=create` exists only until the game quits; only the export and a build keep it.
 - A save made while placements are in the world keeps them. Test the built plugin from the menu or a `coc:` start.
+- Placed water (a PWAT base such as `VULBathhouseWater`) draws in an interior only when the cell has `"water"` in
+  the spec, for example `"water": {"type": "@ULBathhouseWaterType"}`. The field sets the has-water flag and writes
+  the water type (XCWT), the noise texture (XNAM, default the game's `wastelandwaterpotomac.dds`) and the height
+  (XCLW). Without `"height"` the cell has no water plane of its own, as the game's bathhouse cell `ULBath`.
+- Placed water in an interior can vanish in some views. In a test room (2026-11-27) the surface drew only in frames
+  where an actor's body was in view, other views showed the opposite, and the game's `ULBath` did not show it.
+  Not the cause: actor shadows, the noise texture, the has-water flag, the water type or height. The cause is not
+  known: look at water from several views (`fnv_photo action=ref`) before you trust it.
 
 ## Checks that prove the fix
 
