@@ -5,6 +5,22 @@
 The first version of the fork, and its first public beta. It is tested on one PC (Windows 11, the Steam game, with
 Mod Organizer 2 and without). The entries below this one are geck-mcp-nv's own history, by 2Shay.
 
+- **41 new actions on existing tools (2026-11-30):** from a survey of the decompilation; the tool count is
+  unchanged. NPC pathing (`fnv_pathing` navmesh, route, goto, obstacles, record), rendering and visibility
+  (`fnv_render` sky, imagespace_state, lighting and the navmesh, pathing and obstacle toggles; `fnv_visibility`),
+  physics (`fnv_physics` collide and water), gameplay (`fnv_combat` plan, `fnv_reaction` reputation and crime,
+  `fnv_actor_ai` barks, `fnv_vats_odds` queue), saves and cells (`fnv_save_inspect`, `fnv_cell_grid`), and
+  determinism (`fnv_replay verify`, an event timeline in `fnv_events`, `fnv_rng`). Each was checked in the game;
+  the ones with a known limit answer `null` with the reason (see KNOWN-ISSUES.md). The tool list
+  floor in `tests/test_list_budget.py` is now 1.5%.
+- **`fnv_render shaders` is refused (2026-11-30):** `RefreshShaders` crashed the retail game both times it was
+  tried. It now answers `UNSAFE_IN_RETAIL` and sends nothing; `fnv_asset reload` of a shader package does the same.
+- **Gemini audit fixes (2026-11-28 to 2026-11-30):** three rounds of an outside audit report checked one entry at a
+  time; every confirmed or partly true entry was fixed, in the debugger, undo, the record index, plugin building,
+  the native companion and the tool contract, plus the 25 open issues of rounds 3 and 4.
+- **`fnv_shader` (2026-11-28):** compiles HLSL with the game's shader compiler, adds screen effects with parameters
+  and undo, lists and swaps the engine's own shaders, and exports the result as an xNVSE plugin or patched packages.
+
 - **README and release download (2026-11-27):** the README shows three pictures taken through the tools
   (`docs/images`), a table of what it needs and a safety section, and the release download carries the pictures.
   The download links in the setup guide were checked and the "to confirm" marks are gone. The note in `LICENSE`

@@ -25,7 +25,11 @@ from a JSON spec. The count is checked against the server's own tool list by the
 - **Live control**: time control (pause, step, frame advance), breakpoints and a debugger, screenshots and photo
   sheets ("eyes"), walking, talking, using doors and fast travel ("hands"), forms and scripts changed in place.
 - **Engine changes**: C modules hooked into the running game, decomp functions recompiled with the game's own
-  compiler and swapped in, both exportable as normal xNVSE plugins.
+  compiler and swapped in, both exportable as normal xNVSE plugins. HLSL screen effects and engine shader swaps
+  (`fnv_shader`), compiled with the game's shader compiler.
+- **NPCs and the world**: the navmesh under an actor, a route printed the way the engine plans it, an actor sent to
+  a point and watched until it gets there, why a reference does not draw, sky, light and image-space state, physics
+  contact and water checks, cell and save diffs, and runs replayed with a fixed seed to find where two runs split.
 - **Performance and checks**: a sampling profiler, code coverage, thread, memory and object views, animation, audio,
   physics and formula inspectors, whole-plugin crawls, load-order bisection and a self-test.
 

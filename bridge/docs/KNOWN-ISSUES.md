@@ -55,6 +55,21 @@ damaged file. Most are tracked as GitHub issues.
 
 - When the bridge disconnects, the companion releases a held frame gate and a running step at once (checked in the
   game); releasing a thread stopped at a breakpoint is tested against a fake host only.
+- Some engine facts used by the actions added on 2026-11-30 are still marked `live: pending` in `fnv_facts.py`:
+  the model loader's queued count, `SetFailed`, the three combat timeline hooks, the C runtime `rand` users, the
+  door-state offsets and `goalZTolerance`, and four facts used by the save and cell actions.
+
+## Actions with a known limit
+
+- `fnv_replay verify` finds the first frame where two runs split, but cannot yet show that two runs match: the
+  frames between the end of a load and the frame gate are not controlled.
+- `fnv_render shaders` and `fnv_asset reload` of a shader package are refused (`UNSAFE_IN_RETAIL`):
+  `RefreshShaders` crashes the retail game. Restart the game to load changed shader packages, or use `fnv_shader`.
+- `fnv_combat plan` rows name no actor; `fnv_vats_odds queue` is checked outside VATS only; `fnv_render
+  imagespace_state` gives no active effects; `fnv_pathing record` gives no failure codes; `fnv_actor_ai barks` reads
+  but cannot trigger a bark; `fnv_physics collide` does not cover triggers or actors. Each answers `null` with the
+  reason.
+- `fnv_render toggle name=navmesh` is refused when the cell has no navmesh root (it crashed the game once).
 
 ## Direct install (no MO2)
 
