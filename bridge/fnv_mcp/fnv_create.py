@@ -26,6 +26,7 @@ from . import config
 from .fnv_args import capped
 from .fnv_link import hexs, quoted, value_of, word
 from .fnv_live import LiveError
+from .fnv_render import SHADERS_UNSAFE
 from .safe_paths import inside, plain_name, read_roots
 
 MODEL_LOADER = 0x011C3B3C
@@ -265,6 +266,10 @@ class AssetTools:
     def reload(self, path, menu=None, ref=None):
         self.live.in_game()
         low = _norm(path)
+        if low.endswith('.sdp') or ('shaders' in low and not low.endswith(('.nif', '.dds', '.ini'))):
+            # A shader package: RefreshShaders crashes retail (fnv_render SHADERS_UNSAFE). Refused before anything
+            # is journaled or sent.
+            raise LiveError('UNSAFE_IN_RETAIL', SHADERS_UNSAFE)
         self.live.changing('asset reload')
         if low.endswith('.nif'):
             want = _model_rel(low)
@@ -321,9 +326,6 @@ class AssetTools:
             result = self.live.console('RefreshINI')
             return {'path': path, 'output': result['output'], 'how': 'console RefreshINI (values only; code that read '
                                                                       'a value at start does not see the change)'}
-        if 'shaders' in low or low.endswith('.sdp'):
-            result = self.live.console('RefreshShaders')
-            return {'path': path, 'output': result['output'], 'how': 'console RefreshShaders'}
         if low.endswith('.xml'):
             return self._reload_menu(path, menu)
         if low.endswith('.kf'):
@@ -340,7 +342,8 @@ class AssetTools:
                            'purged and enabled. Then play it with fnv_anim play.',
                     'note': None if refs else 'Only unused copies were dropped: pass ref (the actor) to rebuild '
                                               'one that has the animation loaded.'}
-        raise LiveError('UNKNOWN_FILE_TYPE', 'reload handles .nif, .dds, .kf, menu .xml, .ini and shader packages')
+        raise LiveError('UNKNOWN_FILE_TYPE', 'reload handles .nif, .dds, .kf, menu .xml and .ini (not shader '
+                                             'packages: restart the game)')
 
     def _reload_menu(self, path, menu):
         """Evict a menu XML file from the tile cache, then rebuild the menu the way the console's

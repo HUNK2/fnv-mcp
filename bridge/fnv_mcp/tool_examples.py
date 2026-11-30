@@ -523,7 +523,7 @@ ACTIONS = {
         'toggle': "A console render toggle (wireframe, collision, sky, navmesh, pathing_info...); run it again to "
                   "undo.",
         'imagespace': 'Apply or remove an image-space modifier.',
-        'shaders': 'Reload the shaders.',
+        'shaders': 'Refused: crashes retail (UNSAFE_IN_RETAIL).',
         'lights': 'The scene lights, nearest first.',
         'sky': 'Current and previous weather, the blend, the climate and region weather lists.',
         'imagespace_state': 'Live image-space modifiers with strength, and the active image-space effects.',
