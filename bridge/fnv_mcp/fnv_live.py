@@ -375,6 +375,15 @@ class LiveService:
             recovery = recovery_for(code)
         data = getattr(e, 'evidence', None)
         message = str(e)
+        if code in ('ALREADY_HOOKED', 'HOOK_REFUSED') or 'too_many_hooks' in message:
+            try:                               # the event timeline holds the hook or the slots: name the call that frees it
+                from .fnv_determinism import timeline_hint
+                hint = timeline_hint(self, '%s %s' % (message, data))
+            except Exception:  # noqa: BLE001 - a hint never changes the error
+                hint = None
+            if hint:
+                stop = '' if message.rstrip().endswith(('.', ':')) else '.'
+                message, recovery = '%s%s %s' % (message.rstrip(), stop, hint), hint
         if code == 'INTERNAL_ERROR':           # a bug: no Python text to the agent (tool quality part 3)
             from .fnv_conv import internal_error
             message, data = internal_error(e)
@@ -1358,7 +1367,10 @@ class LiveService:
         fn = engine.functions.get(address, {})
         return address, record, fn.get('signature') or '', fn.get('proof')
 
-    def engine_call(self, function, this=None, args=None, returns='int', convention=None, allow_unproven=False):
+    def engine_call(self, function, this=None, args=None, returns='int', convention=None, allow_unproven=False,
+                    guard=False):
+        """guard=True runs even a proven function under the companion's guard (a fault returns instead of crashing
+        the game): for callers that pass a pointer they read from game memory (final review I2)."""
         self.ready()
         if re.match(r'^0x[0-9A-Fa-f]{6,8}$', function or ''):
             address = int(function, 16)
@@ -1422,7 +1434,7 @@ class LiveService:
         self.changing('engine call %s' % (record.get('name') or function))
         ret = {'float': 'f', 'double': 'f', 'void': 'v'}.get(returns, 'i')
         # Unproven functions run under the companion's guard (wire 2): a fault returns instead of crashing the game.
-        guarded = status not in ('proven', 'class_proven')
+        guarded = guard or status not in ('proven', 'class_proven')
         result = self.link.one('call', word(address), ret + ('g' if guarded else ''), word(ecx), word(edx),
                                *[word(w) for w in words])
         if result.get('fault'):

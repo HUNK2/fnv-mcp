@@ -1151,6 +1151,11 @@ class PhysicsTools:
                        layers=[{'layer': i, 'name': n} for i, n in enumerate(COLLISION_LAYERS)])
 
     def run(self, action, **a):
+        if action in ('collide', 'world', 'water', 'ragdoll'):     # TOOL-BUILD-PLAN task 7 (fnv_havok)
+            from .fnv_havok import HavokTools
+            if getattr(self, '_havok', None) is None:      # kept: it holds its scratch block per game (review M1)
+                self._havok = HavokTools(self.live)
+            return self._havok.run(action, **a)
         if action == 'triggers':
             return self.triggers(a.get('seconds') or 5.0, a.get('ref'))
         if action == 'projectiles':
@@ -1168,7 +1173,7 @@ class PhysicsTools:
         if action == 'set':
             return self.set_velocity(a['ref'], a.get('velocity'), a.get('angular_velocity'), a.get('impulse'))
         raise ConvError('UNKNOWN_ACTION', 'Unknown action %r. Valid: controller, body, set, triggers, projectiles, '
-                        'query, layers.' % action)
+                        'query, layers, collide, world, water, ragdoll.' % action)
 
 
 def _failing_conditions(lists):

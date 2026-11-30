@@ -662,8 +662,10 @@ class SocialTools:
         if record['type'] == 'QUST':
             raw = self.live.reads([(f['ptr'] + 0x3C, 2)])[0]
             if raw:
-                live['flags'], live['priority'] = raw[0], raw[1]
+                live['flags'], live['priority'] = quest_file_flags(raw[0]), raw[1]
         plugin = _record_values(record)
+        if record['type'] == 'QUST' and isinstance(plugin.get('flags'), int):
+            plugin['flags'] = quest_file_flags(plugin['flags'])
         rows, same = [], []
         for field in sorted(set(plugin) | set(live)):
             a, b = plugin.get(field), live.get(field)
@@ -747,6 +749,16 @@ def _record_values(record):
         elif tag == 'FLTV' and record['type'] == 'GLOB':
             out['value'] = value
     return out
+
+
+QUEST_STARTS_ENABLED = 0x10
+
+
+def quest_file_flags(flags):
+    """The quest flags byte (+0x3C) without bit 0x10, for a file-to-memory compare: the engine sets and clears it
+    at run time (TESQuest::SetStartsEnabled 0x0060CD00) while bit 0 says running now (SetEnabled 0x0060C9C0).
+    Live 2026-11-30: a plugin quest written 1 reads 17 running, vanilla quests written 17, 25, 29 read 1, 9, 13."""
+    return flags & ~QUEST_STARTS_ENABLED & 0xFF
 
 
 def _equal(a, b):

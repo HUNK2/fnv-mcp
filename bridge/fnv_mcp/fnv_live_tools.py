@@ -48,7 +48,8 @@ MUTATING_ACTIONS = {
     'fnv_crash': {'capture_on', 'capture_off'},
     'fnv_memory': {'alloc_trace', 'refcount'},       # refcount sets hardware write watches on every thread
     'fnv_profile': {'frame'},                       # timing hooks on the main loop for a few seconds
-    'fnv_events': {'subscribe', 'unsubscribe'},
+    'fnv_events': {'subscribe', 'unsubscribe', 'timeline_start', 'timeline_stop'},   # timeline_*: observe-only hooks
+    'fnv_rng': {'seed', 'draws'},                   # draws hooks the generator for the frames it counts
     # caller expressions and console lines can change the game, and the sampler closes message boxes (W1)
     'fnv_watch': '*',
     'fnv_snapshot': '*',                          # diff captures again when after is left out
@@ -58,23 +59,34 @@ MUTATING_ACTIONS = {
     # screen effects and engine shader swaps change what the game draws; restore and remove undo them
     'fnv_shader': {'effect_add', 'effect_set', 'effect_remove', 'replace', 'restore'},
     'fnv_systems': {'formula', 'sweep', 'barter'},
+    # task 6: observe-only hooks (AddActiveEffect/StackActiveEffect, ExpandNode) until mode=stop
+    'fnv_effects': {'log'},
+    'fnv_combat': {'plan'},
     'fnv_leveled_roll': {'seed'},
     'fnv_test': '*',
     'fnv_session': {'start', 'end'},
     'fnv_crawl': '*',
     'fnv_bisect': '*',
-    'fnv_replay': {'record', 'stop', 'play'},
+    'fnv_replay': {'record', 'stop', 'play', 'verify'},
     # start hooks ApplyPerkModifiers and ApplyFunction until stop; evaluate hooks, calls the dispatcher, unhooks (round 4 M1)
     'fnv_perk_entries': {'start', 'stop', 'evaluate'},
     # recompute hooks the detection formula and calls CalculateDetectionLevel for the call (Y3); without it a read
     'fnv_detection': {'recompute'},
+    # pathing act block (task 2): goto calls SetPathfindingGoal; record/queue/compare hook; route runs a console command
+    # obstacles_engine: obstacles with ref and allow_unproven calls NavMeshObstacleManager::GetInstance (unproven;
+    # final review I3); plain obstacles reads
+    'fnv_pathing': {'goto', 'record', 'record_start', 'record_read', 'record_stop', 'route', 'compare', 'queue',
+                    'obstacles_engine'},
     # calendar_set: set_hour, advance_hours or timescale given (calendar alone reads it)
     # the compile sets the console and verbose-print flags in game memory for the frame (restored) and keeps a Script
     'fnv_compile_ingame': '*',
+    # reset_force: fnv_cell_grid reset with force=true (plain reset, grid and stream read)
+    'fnv_cell_grid': {'reset_force'},
     'fnv_time': {'calendar_set', 'pause', 'resume', 'force_resume', 'hold', 'release', 'step', 'fixed', 'speed'},
     'fnv_undo': '*',
     'fnv_ui_do': '*',
     'fnv_place': {'at', 'array', 'nudge', 'rotate', 'scale', 'snap', 'remove'},
+    'fnv_visibility': {'draw'},                   # task 5: short-lived filtered draw hooks (removed by the call)
 }
 
 
@@ -123,7 +135,7 @@ READ_LEVEL_CONTROL = {
     'fnv_warnings': 'reading the captured warnings; capture is in MUTATING_ACTIONS, enable (xNVSE config) in '
                     'FULL_ONLY_ACTIONS',
     'fnv_session': 'status only; start and end are in MUTATING_ACTIONS',
-    'fnv_replay': 'list only; record, stop and play are in MUTATING_ACTIONS',
+    'fnv_replay': 'list only; record, stop, play and verify are in MUTATING_ACTIONS',
 }
 
 
@@ -148,10 +160,12 @@ FNV_LIVE_TOOLS = {
     'fnv_player': ('read', 'player position, cell, health, AP, level, SPECIAL, skills, active effects'),
     'fnv_ref': ('read', 'any reference: base, position, cell, owner, lock, flags, class, extra data'),
     'fnv_refs_near': ('read', 'references around the player within a radius, nearest first'),
-    'fnv_actor_ai': ('read', 'actor AI: package, procedure, process level, combat target, detection, state'),
+    'fnv_actor_ai': ('read', 'actor AI: package, procedure, process level, combat target, detection, state; bark '
+                            'queue and teammates; which actor is in which process list'),
     'fnv_quest': ('read', "quest: stage, stage list done flags, objectives with text and state, script variables (state); where each objective's markers point and why a marker is missing (targets)"),
     'fnv_actor_values': ('read', 'actor values with base, permanent and temporary parts and the effects behind them'),
-    'fnv_effects': ('read', 'active effects of an actor with source item, effect, magnitude, duration, actor value'),
+    'fnv_effects': ('act', 'active effects of an actor with source item, effect, magnitude, duration, actor value; '
+                           'log: why an effect was refused, stacked or added'),
     'fnv_extra_data': ('read', 'extra data list of a reference, decoded'),
     'fnv_crosshair': ('read', 'what the player is looking at'),
     'fnv_inventory': ('read', 'items of an actor or container with counts and equipped state'),
@@ -192,27 +206,29 @@ FNV_LIVE_TOOLS = {
     # P1 completion: dialogue, AI packages, live form diff
     'fnv_dialogue_choose': ('act', 'start a conversation with an NPC and pick responses, for testing dialogue end to end'),
     'fnv_ai_packages': ('read', "an actor's packages in order with schedule and conditions: which runs now and why"),
-    'fnv_form_live_diff': ('read', 'a form in memory now versus its winning plugin record: what changed at runtime'),
+    'fnv_form_live_diff': ('read', 'a form (or every record of a plugin) in memory now versus its plugin record: what changed at runtime'),
     # agent wave: unattended testing and debugging
     'fnv_trace': ('act', 'calls to any proven engine function: decoded arguments, results, callers (watch hook); stack=true or several when conditions also record the call stack of each hit'),
     'fnv_watch': ('act', 'values sampled over time: expressions, memory fields, actor values, positions; frames=N samples memory every frame inside the game'),
     'fnv_screenshot': ('read', "the game's frame as PNG (engine back buffer, else the window), shown to the agent"),
-    'fnv_test_save': ('act', 'named test saves kept apart from other saves: save, load, list, delete'),
+    'fnv_test_save': ('act', 'named test saves kept apart from other saves: save, load, list, delete; gate: why the game refuses to save'),
     'fnv_move': ('act', 'teleport the player or a ref to a ref, a cell or a position (undoable)'),
     'fnv_condition_eval': ('read', "every condition list of a record evaluated against chosen refs, with what fails"),
-    'fnv_script_instances': ('read', 'running quest and object script instances with variables and counts'),
+    'fnv_script_instances': ('read', 'running quest and object script instances with variables and counts; why a script never runs'),
     'fnv_menu': ('read', "open menus, the menu stack, loading screens and the message box with its buttons (state); a menu's live UI tile tree with trait values named by the game's trait table (tiles)"),
     'fnv_rng': ('act', "the game's random number generator: state, or seed it for repeatable rolls"),
     'fnv_time': ('act', 'the calendar: read it, jump to an hour, advance hours, change the timescale; the game clock and frames: pause and resume the clock (only its own pause), hold and release the frame gate, step N frames at a fixed rate, set a fixed frame step, set the time multiplier, status'),
     'fnv_leveled_roll': ('act', "roll a leveled list many times with the game's own code: chances per form"),
     # engine AI wave (decomp-built)
     'fnv_detection': ('act', 'why an NPC sees (or does not see) someone: detection records and the formula inputs'),
-    'fnv_reaction': ('read', 'how two actors relate: hostile or not, fight reaction, faction pair, disposition, the rule'),
-    'fnv_combat': ('read', "an actor's combat controller: target, procedure, action, weapon, group targets, style"),
+    'fnv_reaction': ('read', 'how two actors relate: hostile or not, fight reaction, faction pair, disposition, the '
+                             'rule; the crimes on record with witnesses'),
+    'fnv_combat': ('act', "an actor's combat controller: target, procedure, action, weapon, group targets, style; "
+                          'planner log; threat map, reserved cover, group strategy'),
     'fnv_perk_entries': ('act', 'record perk entry-point checks: value before, perk entries applied, value after'),
-    'fnv_pathing': ('read', "an actor's path: mover state, request start/goal on the navmesh, nodes, why it fails"),
+    'fnv_pathing': ('act', "an actor's path and why it fails; navmesh, stuck actors, doors; make an NPC walk (goto), record path builds, door route, compare, build times"),
     'fnv_raycast': ('read', "cast a ray through the game's physics world: hit object, reference, point; ground height"),
-    'fnv_cell_grid': ('read', 'loaded exterior grid, current interior, cell buffers, each cell with why it is loaded'),
+    'fnv_cell_grid': ('act', 'loaded exterior grid, current interior, cell buffers, each cell with why it is loaded; will a cell reset (force: make it); pending cell-load tasks'),
     # phase 2: behaviour control and engine calls
     'fnv_hook_set': ('act', 'change an engine function: skip it with a result, replace its result, change an argument, run a script'),
     'fnv_patch': ('act', "write bytes, NOPs, ret or jmp/call into the game's code, journaled, checked against the clean exe"),
@@ -221,7 +237,8 @@ FNV_LIVE_TOOLS = {
     'fnv_dialogue': ('read', 'the conversation now: speaker, spoken topic and line, the choices shown and their state (now); every response an NPC could give for a topic, each with its conditions evaluated (tree)'),
     'fnv_world_edit': ('act', 'move, rotate, scale, enable, disable, delete or duplicate a ref; weather; image space'),
     'fnv_scene_graph': ('read', "a ref's 3D node tree: transforms, geometry, shaders, texture paths, controllers"),
-    'fnv_vats_odds': ('read', 'VATS hit chance per target and limb from the game formula, term by term, with perks'),
+    'fnv_vats_odds': ('read', 'VATS hit chance per target and limb from the game formula, term by term, with perks; '
+                              'the VATS command queue and mode'),
     'fnv_window': ('control', 'free or recapture the mouse (DirectInput background mode), close the pause menu, persist it'),
     # naming from the running game (NAMING-PLAN N1-N3)
     'fnv_probe': ('act', 'count calls of thousands of functions at once (entry jumps, vtable slots, call sites): plan, install, read, remove'),
@@ -248,7 +265,7 @@ FNV_LIVE_TOOLS = {
     'fnv_look': ('read', 'the screen as data: references in view, largest first, with screen rectangles, distance, line of sight and flags, plus the crosshair, prompt, corner message, subtitle and open menus'),
     'fnv_photo': ('act', 'pictures: a reference from set angles in one sheet (world paused, view restored), the cell from above and the corners, the view with labels, a frame-exact film strip, a compare against an earlier image'),
     'fnv_hud': ('act', 'the HUD: mode, visible parts, crosshair ref and prompt, the corner message and the queue, subtitle; post shows a corner message'),
-    'fnv_visibility': ('read', 'why a reference does not draw: no 3D, disabled, deleted, culled, zero scale, first person, other cell, outside the view or behind something'),
+    'fnv_visibility': ('act', 'why a reference does not draw: no 3D, disabled, deleted, culled, zero scale, first person, other cell, outside the view or behind something; its fade state; a per-frame draw trace'),
     # Plan 2 wave 3: hands
     'fnv_play': ('act', 'play as a player: goto a ref or position on foot (route around walls, through doors), look_at, activate with the reason when refused, talk, item actions, stop'),
     'fnv_ui_do': ('act', 'menus by meaning: click a tile or a button by its label (HandleClick, as a mouse click), wait N hours through the wait menu, fast travel to a marker (refusal reason), message box buttons, close, close all'),
@@ -265,7 +282,7 @@ FNV_LIVE_TOOLS = {
     'fnv_coverage': ('act', 'which decomp source lines ran during a scenario: one-shot traps at every line start, then lines run and never run per file and function; diff two runs'),
     'fnv_anim': ('act', 'animation of an actor: current and queued groups with their sequences, every group it has, the idle the engine would pick and why others fail, equipment slots, face values, animation actions over time; play a group or an idle'),
     'fnv_audio': ('act', 'sounds playing now and every sound created for a while (form or file, and who asked); play and stop; music channels and why; radio stations; subtitles shown; would a sound be heard; voice and lip files of an NPC\'s lines'),
-    'fnv_physics': ('act', 'character controller of an actor (state, fall time and distance), the Havok body of a reference with its velocity (and set it), trigger enter and leave events, projectiles in flight, is a spot free, collision layers'),
+    'fnv_physics': ('act', 'character controller of an actor (state, fall time and distance), the Havok body of a reference with its velocity (and set it), trigger enter and leave events, projectiles in flight, is a spot free, collision layers, would two objects collide and why, is the Havok world stepping, water surface at a point, ragdoll bodies and constraint limits'),
     'fnv_systems': ('act', 'call game formulas (catalog or any function) and sweep an argument; level and XP progression; hardcore needs; can a perk be taken and why not; barter prices; encounter zone levels; karma'),
     'fnv_replay': ('control', 'record the input sent through the bridge frame by frame from a save, and play it again frame-exact under the frame gate'),
     'fnv_render': ('act', 'render toggles that still work in retail (wireframe, sky, grass, trees, LOD, menus, borders, trigger volumes, collision, test light...), image-space modifiers, shader reload, the scene lights'),
@@ -463,7 +480,8 @@ USE_WHEN = {
     'fnv_audio': ['play: play a sound', 'playing: which sounds are playing', 'music: what music is playing',
                   'voice_check: missing voice or lip files'],
     'fnv_physics': ['the npc fell through the floor', 'havok body velocity', 'controller: fall time of an actor',
-                    'query: is this spot free'],
+                    'query: is this spot free', 'collide: why does my object pass through the other',
+                    'water: how deep is the water here', 'ragdoll: constraint limits of an actor'],
     'fnv_systems': ['barter: how are barter prices computed', 'formula: call a game formula',
                     'progression: level and xp', 'perk: can this perk be taken'],
     'fnv_replay': ['record: record input to replay', 'play: replay recorded input'],
@@ -548,6 +566,10 @@ def register(server, project, annotations, result_type, maintain=False, offline=
     from .fnv_engine_ai import EngineAITools
     engine_ai = EngineAITools(agent)
     live.engine_ai = engine_ai
+    from .fnv_gameplay import GameplayTools
+    gameplay = GameplayTools(agent)
+    from .fnv_pathact import PathActTools
+    path_act = PathActTools(engine_ai)
     from .fnv_records import RecordsTools
     records = RecordsTools(data)
     from .fnv_control import ControlTools
@@ -600,6 +622,9 @@ def register(server, project, annotations, result_type, maintain=False, offline=
     place_tools = PlaceTools(live, hands=hands)
     from .fnv_render import OverlayTools, RenderTools
     render_tools = RenderTools(live)
+    from .fnv_render_state import RenderStateTools      # task 5 (nt-render): sky, image space, lighting, fade, draw
+    render_state = RenderStateTools(live, agent=agent, engine_ai=engine_ai, world=world, eyes=eyes)
+    render_tools.state = render_state
     from .fnv_replay import ReplayTools
     replay_tools = ReplayTools(live, agent=agent)
     overlay_tools = OverlayTools(live, place=place_tools)
@@ -616,6 +641,10 @@ def register(server, project, annotations, result_type, maintain=False, offline=
     memory_tools = MemoryTools(live, deep)
     memory_tools.blame = blame_tools
     object_tools = ObjectTools(live)
+    from .fnv_saves_cells import SavesCellsTools
+    saves_cells = SavesCellsTools(agent, data=data, social=social, object_finder=lambda cls: [
+        int(p, 16) for p in object_tools.find(cls, 300)['objects']])
+    live.saves_cells = saves_cells
     coverage_tools = CoverageTools(live)
     anim_tools = AnimTools(live)
     audio_tools = AudioTools(live, deep)
@@ -877,10 +906,16 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         return await invoke('fnv_refs_near', lambda: live.refs_near(radius, form_type, limit, base))
 
     @server.tool(annotations=read)
-    async def fnv_actor_ai(ref: Ref) -> result_type:
-        """What an actor's AI is doing: current package (form, type, procedure), process level, combat target,
-        detection both ways, dead/unconscious/sitting/sleeping/knocked state, teammate, AI values."""
-        return await invoke('fnv_actor_ai', lambda: live.actor_ai(ref))
+    async def fnv_actor_ai(ref: Ref | None = None, action: Literal['state', 'barks', 'census'] = 'state',
+                           limit: Annotated[int, Field(ge=1, le=500)] = 100) -> result_type:
+        """What an actor's AI is doing. state (default) ref: package (form, type, procedure), process level, combat
+        target, detection both ways, life and pose state, teammate, AI values. barks: bark queue, teammates. census:
+        actors per process list; ref: its list."""
+        if action == 'barks':
+            return await invoke('fnv_actor_ai', lambda: gameplay.barks(), action='barks')
+        if action == 'census':
+            return await invoke('fnv_actor_ai', lambda: gameplay.census(ref, limit), action='census')
+        return await invoke('fnv_actor_ai', lambda: live.actor_ai(gameplay.need(ref, 'state needs ref')), action='state')
 
     @server.tool(annotations=read)
     async def fnv_quest(quest: Ref, action: Literal['state', 'targets'] = 'state') -> result_type:
@@ -901,11 +936,16 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         modifiers, and the active effects that change each one."""
         return await invoke('fnv_actor_values', lambda: live.actor_values(ref, names))
 
-    @server.tool(annotations=read)
-    async def fnv_effects(ref: Ref) -> result_type:
-        """Active effects on an actor: the spell/ingestible/ability, the base effect, the source item (armor,
-        weapon), magnitude, duration, elapsed time, the actor value affected, and active/applied flags."""
-        return await invoke('fnv_effects', lambda: live.effects(ref))
+    @server.tool(annotations=act)
+    async def fnv_effects(ref: Ref | None = None, action: Literal['list', 'log'] = 'list',
+                          mode: Literal['start', 'read', 'stop'] = 'read',
+                          limit: Annotated[int, Field(ge=1, le=500)] = 50) -> result_type:
+        """Active effects on an actor. list (default) ref: source (spell, item), base effect, magnitude, duration,
+        elapsed, actor value, flags. log (hooks AddActiveEffect, StackActiveEffect): each attempt, added, stacked or
+        refused, and why."""
+        if action == 'log':
+            return await invoke('fnv_effects', lambda: gameplay.effects_log(mode, ref, limit), action='log')
+        return await invoke('fnv_effects', lambda: live.effects(gameplay.need(ref, 'list needs ref')), action='list')
 
     @server.tool(annotations=read)
     async def fnv_extra_data(ref: Ref) -> result_type:
@@ -930,16 +970,31 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         return await invoke('fnv_script_errors', lambda: live.script_errors(0 if since == 'start' else 'last'))
 
     @server.tool(annotations=act)
-    async def fnv_events(since: Annotated[int, Field(ge=0)] = 0,
+    async def fnv_events(action: Literal['read', 'timeline', 'timeline_start', 'timeline_stop'] = 'read',
+                         since: Annotated[int, Field(ge=0)] = 0,
                          subscribe: list[Annotated[str, Field(max_length=40)]] | None = None,
                          unsubscribe: list[Annotated[str, Field(max_length=40)]] | None = None,
                          sink_since: Annotated[int, Field(ge=0)] | None = None,
-                         ref: Annotated[str, Field(max_length=10)] | None = None) -> result_type:
-        """Events the engine companion recorded after sequence number `since`: game loads, saves, new game, exit
-        to menu, script errors (with message). subscribe=[onactivate, onhit, ondeath, onadd, onload, ...] also
-        records those xNVSE events in the game (frame, the reference, the event's first argument words);
-        sink_since=N returns them after N (ref filters by form id); unsubscribe=[names] or ["all"]."""
-        def action():
+                         ref: Annotated[str, Field(max_length=80)] | None = None,
+                         quest: Annotated[str, Field(max_length=80)] | None = None,
+                         kinds: list[Annotated[str, Field(max_length=20)]] | None = None,
+                         limit: Annotated[int, Field(ge=1, le=500)] = 100) -> result_type:
+        """read: companion events after sequence number `since` (loads, saves, new game, exit to menu, script
+        errors); subscribe=[onactivate, onhit, ondeath, ...] records those xNVSE events (sink_since=N reads them,
+        unsubscribe=[names] or ["all"]). timeline: the always-on recorder from fnv_session start (stage sets with the
+        script, quests, activation, packages, combat, death, cells, dialogue) from frame `since`, with its overhead;
+        timeline_start and timeline_stop turn it on and off."""
+        def timeline_():
+            from .fnv_determinism import Timeline
+            timeline = Timeline(live)
+            if action == 'timeline':
+                return timeline.read(since, ref, quest, kinds, limit)
+            return timeline.start(kinds) if action == 'timeline_start' else timeline.stop(kinds)
+
+        if action != 'read':
+            return await invoke('fnv_events', timeline_, 'read' if action == 'timeline' else 'act', action=action)
+
+        def action_():
             out = {}
             if unsubscribe:
                 out['unsubscribed'] = sinks.unsubscribe(None if 'all' in [u.lower() for u in unsubscribe] else unsubscribe)
@@ -951,7 +1006,7 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                 return live.events(since)
             out['events'] = live.events(since)
             return out
-        return await invoke('fnv_events', action,
+        return await invoke('fnv_events', action_,
                             action='subscribe' if subscribe else 'unsubscribe' if unsubscribe else 'read')
 
     @server.tool(annotations=read)
@@ -1314,11 +1369,20 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         return await invoke('fnv_ai_packages', lambda: social.ai_packages(actor))
 
     @server.tool(annotations=read)
-    async def fnv_form_live_diff(form: Ref) -> result_type:
+    async def fnv_form_live_diff(form: Ref | None = None,
+                                 plugin: Annotated[str, Field(max_length=200)] | None = None,
+                                 limit: Annotated[int, Field(ge=1, le=500)] = 50,
+                                 offset: Annotated[int, Field(ge=0)] = 0) -> result_type:
         """A form as it is in memory now versus its winning plugin record: name, value, weight, health, damage,
         script (from the decomp's component layouts), global values and quest data. Lists the fields that differ,
-        meaning scripts, console commands or the engine changed them at runtime."""
-        return await invoke('fnv_form_live_diff', lambda: social.form_live_diff(form))
+        meaning scripts, console commands or the engine changed them at runtime. plugin: every record of it, worst
+        first."""
+        def run():
+            if (form is None) == (plugin is None):
+                raise ValueError('Give form (one form) or plugin (every record of a plugin), not both. Next: '
+                                 'fnv_form_live_diff form=<id>, or plugin=<name.esp>')
+            return saves_cells.plugin_live_diff(plugin, limit, offset) if plugin else social.form_live_diff(form)
+        return await invoke('fnv_form_live_diff', run)
 
     # ------------------------------------------------------------------ agent wave
 
@@ -1406,12 +1470,14 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                             attach=lambda: [ImageContent(type='image', mimeType='image/png', data=b) for b in image])
 
     @server.tool(annotations=act)
-    async def fnv_test_save(action: Literal['save', 'load', 'list', 'delete'] = 'list',
+    async def fnv_test_save(action: Literal['save', 'load', 'list', 'delete', 'gate'] = 'list',
                             name: Annotated[str, Field(pattern=r'^[A-Za-z0-9_\-]{1,60}$')] | None = None,
                             timeout_seconds: Annotated[int, Field(ge=20, le=600)] = 180) -> result_type:
         """Named test saves in the dev profile, kept apart from other saves by the prefix fnvmcp_test_: save the
         current game, load one (waits until gameplay), list or delete them. Tests start from one with
-        start: {test_save: name}."""
+        start: {test_save: name}. gate: which GetSavingAllowed condition refuses a save now."""
+        if action == 'gate':
+            return await invoke('fnv_test_save', saves_cells.save_gate)
         kind = 'read' if action == 'list' else 'act'
         return await invoke('fnv_test_save', lambda: agent.test_save(action, name, timeout_seconds), kind)
 
@@ -1474,19 +1540,20 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                                                                                only_failed))
 
     @server.tool(annotations=read)
-    async def fnv_script_instances(of: Ref | None = None,
+    async def fnv_script_instances(action: Literal['list', 'why'] = 'list', of: Ref | None = None,
                                    script: Annotated[str, Field(max_length=200)] | None = None,
                                    include_variables: bool = True,
                                    limit: Annotated[int, Field(ge=1, le=300)] = 60) -> result_type:
-        """Running script instances: with `of`, the quest's or ref's script instance and variables (plus an actor's
-        effect scripts); without, every running quest script (the quests TES::RunScripts runs each frame) and the
-        object scripts on refs in the loaded cells, with instance counts per script (many instances of one script
-        point at spawned refs that are never deleted). scriptsRunning=false means the game runs no scripts at all.
-        script filters by script form id or quest name."""
+        """Running script instances: with `of`, the quest's or ref's instance and variables (and an actor's effect
+        scripts); without, every running quest script and the object scripts on refs in the loaded cells, with counts
+        per script (many of one: spawned refs never deleted). scriptsRunning=false: no script runs at all. script
+        filters by script form id or quest name. why of=<quest, ref or script>: the first engine gate that stops it."""
+        if action == 'why':
+            return await invoke('fnv_script_instances', lambda: saves_cells.script_why(of))
         return await invoke('fnv_script_instances', lambda: agent.script_instances(of, script, include_variables, limit))
 
     @server.tool(annotations=read)
-    async def fnv_menu(action: Literal['state', 'tiles'] = 'state',
+    async def fnv_menu(action: Literal['state', 'tiles', 'bindings'] = 'state',
                        menu: Annotated[str, Field(min_length=1, max_length=40, description=(
                            'tiles: hud, dialog, inventory, pipboy menus by name, a menu id 1001..1084, or root'))] = 'hud',
                        path: Annotated[str, Field(max_length=200)] | None = None,
@@ -1498,18 +1565,31 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         values), read from the interface manager and the message menu's tiles. tiles: a menu's live UI tile tree:
         each tile's path, class (TileRect, TileImage, TileText, ...) and trait values (_x, _y, _visible, _string,
         user traits...) named with the game's own trait table; path filters by a substring of the tile path; traits
-        keeps only those trait names. For debugging UI mods. fnv_ui_do acts on menus."""
+        keeps only those trait names. bindings path: what drives and reads its traits. For debugging UI mods. fnv_ui_do acts on menus."""
+        if action == 'bindings':
+            return await invoke('fnv_menu', lambda: render_state.bindings(menu, path, traits))
         if action == 'tiles':
             return await invoke('fnv_menu', lambda: world.ui_tiles(menu, path, depth, max_tiles, traits))
         return await invoke('fnv_menu', lambda: agent.menus())
 
     @server.tool(annotations=act)
-    async def fnv_rng(seed: Annotated[int, Field(ge=0, le=0xFFFFFFFF)] | None = None) -> result_type:
+    async def fnv_rng(action: Literal['state', 'seed', 'draws'] = 'state',
+                      seed: Annotated[int, Field(ge=0, le=0xFFFFFFFF)] | None = None,
+                      frames: Annotated[int, Field(ge=1, le=10000)] | None = None,
+                      seconds: Annotated[float, Field(gt=0, le=120)] | None = None) -> result_type:
         """The game's random number generator (one Mersenne Twister for leveled lists, VATS, combat, AI, lockpicks,
-        GetRandomPercent): without seed its state; with seed it is seeded like MersenneTwister::Seed, so rolls in the
-        same request repeat exactly (later frames keep drawing numbers)."""
+        GetRandomPercent). state reads it; seed seeds it like MersenneTwister::Seed (rolls in the same request repeat;
+        later frames keep drawing); draws counts the draws of some frames by the function that asked."""
+        def draws_():
+            from .fnv_determinism import RngDraws
+            return RngDraws(live, agent).draws(frames, seconds)
+
+        if action == 'draws':
+            return await invoke('fnv_rng', draws_, 'act', action='draws')
+        if action == 'seed' and seed is None:
+            return await invoke('fnv_rng', lambda: agent.rng(None, 'seed'), 'act', action='seed')
         kind = 'read' if seed is None else 'act'
-        return await invoke('fnv_rng', lambda: agent.rng(seed), kind)
+        return await invoke('fnv_rng', lambda: agent.rng(seed), kind, action='seed' if seed is not None else 'state')
 
     @server.tool(annotations=act)
     async def fnv_time(action: Literal['calendar', 'pause', 'resume', 'force_resume', 'hold', 'release', 'step',
@@ -1570,18 +1650,28 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                             action='recompute' if recompute else 'read')
 
     @server.tool(annotations=read)
-    async def fnv_reaction(actor: Ref, other: Ref = 'player') -> result_type:
-        """How two actors relate and why: hostile or not (the engine's IsHostileTo, the check behind
-        GetShouldAttack), the faction fight reaction (neutral/enemy/ally/friend), the faction pair that decides
-        it, disposition, crime anger, teammates, aggression and the rule branch that decided hostility."""
-        return await invoke('fnv_reaction', lambda: engine_ai.reaction(actor, other))
+    async def fnv_reaction(actor: Ref | None = None, other: Ref = 'player',
+                           action: Literal['relation', 'crimes'] = 'relation',
+                           limit: Annotated[int, Field(ge=1, le=500)] = 50) -> result_type:
+        """How two actors relate and why. relation (default) actor [other]: hostile or not (IsHostileTo, behind
+        GetShouldAttack), fight reaction and the faction pair behind it, disposition, crime anger, teammates,
+        aggression, the deciding rule branch. crimes [actor]: criminal, witnesses, reported, guards."""
+        if action == 'crimes':
+            return await invoke('fnv_reaction', lambda: gameplay.crimes(actor, limit), action='crimes')
+        return await invoke('fnv_reaction', lambda: engine_ai.reaction(gameplay.need(actor, 'relation needs actor'), other), action='relation')
 
-    @server.tool(annotations=read)
-    async def fnv_combat(actor: Ref) -> result_type:
-        """An actor's combat state from its combat controller: target, current procedure (attack ranged/melee,
-        cover, search, flee...), current action, weapon, combat style, and the combat group's targets (last known
-        position, attackers) and members."""
-        return await invoke('fnv_combat', lambda: engine_ai.combat(actor))
+    @server.tool(annotations=act)
+    async def fnv_combat(actor: Ref | None = None, action: Literal['state', 'plan', 'threat'] = 'state',
+                         mode: Literal['start', 'read', 'stop'] = 'read',
+                         limit: Annotated[int, Field(ge=1, le=500)] = 50) -> result_type:
+        """An actor's combat controller (state, default): target, procedure, action, weapon, style, the group's
+        targets and members. plan (hooks ExpandNode): nodes searched, dead ends, costs. threat: threat map, reserved
+        cover, group strategy."""
+        if action == 'plan':
+            return await invoke('fnv_combat', lambda: gameplay.combat_plan(mode, actor, limit), action='plan')
+        if action == 'threat':
+            return await invoke('fnv_combat', lambda: gameplay.combat_threat(actor, limit), action='threat')
+        return await invoke('fnv_combat', lambda: engine_ai.combat(gameplay.need(actor, 'state needs actor')), action='state')
 
     @server.tool(annotations=act)
     async def fnv_perk_entries(action: Literal['start', 'read', 'stop', 'evaluate'] = 'read',
@@ -1598,12 +1688,59 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         return await invoke('fnv_perk_entries', lambda: engine_ai.perk_entries(action, entry_point, limit, value,
                                                                                 actor, filters), action=action)
 
-    @server.tool(annotations=read)
-    async def fnv_pathing(actor: Ref) -> result_type:
-        """The path an actor is following and why it fails: mover state (building, moving, failed), the pathing
-        request (start and goal with their navmesh triangle, door rules), the solution's path points, the path
-        handler's state (waiting, blocked, avoidance failed) and the reasons found."""
-        return await invoke('fnv_pathing', lambda: engine_ai.pathing(actor))
+    from .fnv_navmesh import NavmeshTools      # task 1 (nt-path-read)
+    from .fnv_conv import ConvError, dispatch
+    navmesh_tools = NavmeshTools(agent, engine_ai)
+
+    @server.tool(annotations=act)
+    async def fnv_pathing(action: Literal['actor', 'navmesh', 'scan', 'door', 'virtual', 'obstacles',
+                                          'goto', 'record', 'record_start', 'record_read', 'record_stop',
+                                          'route', 'compare', 'queue'] = 'actor',
+                          actor: Ref | None = None,
+                          # ---- task 1 (nt-path-read) parameters ----
+                          ref: Ref | None = None,
+                          wait: Annotated[float, Field(ge=0, le=5)] = 1.0,
+                          # ---- task 2 (nt-path-act) parameters ----
+                          to: Ref | None = None,
+                          seconds: Annotated[float, Field(gt=0, le=60)] | None = None,
+                          expected: list[XyzFull] | None = None,
+                          tolerance: Annotated[float, Field(gt=0, le=100000)] | None = None,
+                          # ---- shared (radius ge=0: goto radius 0 = package default) ----
+                          position: XyzFull | None = None,
+                          radius: Annotated[float, Field(ge=0, le=100000)] | None = None,
+                          limit: Annotated[int, Field(ge=1, le=500)] = 50, offset: Annotated[int, Field(ge=0)] = 0,
+                          allow_unproven: bool = False) -> result_type:
+        """actor: an actor's path and why it fails. navmesh [position|ref]: the triangle under a point, edges, doors,
+        cover, avoid nodes; ref a cell: its navmeshes. scan: stuck actors nearby. door ref: why actors avoid it.
+        virtual actor: walk or teleport when unloaded. obstacles [ref, a cell or an object]: what cuts the navmesh.
+        goto: NPC walks to `to`/position. record (or record_start/read/stop): path goals and builds. route: doors
+        from the player to `to`. compare: goto vs walked path. queue: build times."""
+        def need_actor():
+            if not actor:
+                raise ConvError('INVALID_ARGUMENT', 'action=actor needs actor.')
+            return engine_ai.pathing(actor)
+        def run():
+            table = {'actor': need_actor,
+                     # ---- task 1 (nt-path-read): navmesh, scan, door, virtual, obstacles ----
+                     **navmesh_tools.actions(position=position, ref=ref, actor=actor, radius=radius, wait=wait,
+                                             allow_unproven=allow_unproven, limit=limit, offset=offset),
+                     # ---- end task 1 ----
+                     # ---- pathing act block (task 2, fnv_pathact.py); act by MUTATING_ACTIONS ----
+                     'goto': lambda: path_act.goto(actor, to, position, radius, seconds),
+                     'record': lambda: path_act.record(seconds, actor, limit, offset, allow_unproven),
+                     'record_start': lambda: path_act.record_start(actor, allow_unproven),
+                     'record_read': lambda: path_act.record_read(limit, offset),
+                     'record_stop': lambda: path_act.record_stop(limit, offset),
+                     'route': lambda: path_act.route(to),
+                     'compare': lambda: path_act.compare(actor, to, position, radius, seconds, expected, tolerance,
+                                                         limit, allow_unproven),
+                     'queue': lambda: path_act.queue(seconds, limit, allow_unproven),
+                     # ---- end task 2 ----
+                     }
+            return dispatch(action, table)
+        # obstacles with ref and allow_unproven calls an unproven function: act, as every other unproven call (I3)
+        engine = action == 'obstacles' and allow_unproven and ref
+        return await invoke('fnv_pathing', run, 'read', action='obstacles_engine' if engine else action)
 
     @server.tool(annotations=read)
     async def fnv_raycast(start: XyzFull | dict[str, float] | None = None,
@@ -1615,16 +1752,25 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         from one ref to another (eye height); returns whether it hits, the hit object and its reference, and the
         hit point. ground_at {x, y} instead returns the terrain height there."""
         if ground_at:
-            return await invoke('fnv_raycast', lambda: engine_ai.ground_height(ground_at.get('x', 0.0),
-                                                                                ground_at.get('y', 0.0)))
+            return await invoke('fnv_raycast', lambda: engine_ai.ground_height(
+                ground_at.get('x', 0.0), ground_at.get('y', 0.0), z=ground_at.get('z'),
+                up=None if ground_at.get('z') is None else engine_ai.GROUND_RAY_FROM_Z))
         return await invoke('fnv_raycast', lambda: engine_ai.raycast(xyz_dict(start), xyz_dict(end), from_ref, to_ref,
                                                                      layer))
 
-    @server.tool(annotations=read)
-    async def fnv_cell_grid() -> result_type:
-        """Which cells are loaded and why: the exterior grid around the player (uGridsToLoad), the current
-        interior, the interior and exterior cell buffers, each cell with its grid coordinates and load state."""
-        return await invoke('fnv_cell_grid', lambda: engine_ai.cell_grid())
+    @server.tool(annotations=act)
+    async def fnv_cell_grid(action: Literal['grid', 'reset', 'stream'] = 'grid', cell: Ref | None = None,
+                            force: bool = False, limit: Annotated[int, Field(ge=1, le=500)] = 50,
+                            offset: Annotated[int, Field(ge=0)] = 0) -> result_type:
+        """grid: which cells are loaded and why: the exterior grid (uGridsToLoad), the interior, the cell buffers,
+        each cell with its grid coordinates and load state. reset: will a cell reset on its next load (detach time,
+        iHoursToRespawnCell, encounter zone); force=true marks it (undoable). stream: cell-load tasks alive now."""
+        if action == 'reset':
+            return await invoke('fnv_cell_grid', lambda: saves_cells.cell_reset(cell, force),
+                                action='reset_force' if force else 'reset')
+        if action == 'stream':
+            return await invoke('fnv_cell_grid', lambda: saves_cells.cell_stream(limit, offset), action='stream')
+        return await invoke('fnv_cell_grid', lambda: engine_ai.cell_grid(), action='grid')
 
     # ------------------------------------------------------------------ phase 2: control
     Filter = dict[str, Any]
@@ -1769,12 +1915,14 @@ def register(server, project, annotations, result_type, maintain=False, offline=
 
     @server.tool(annotations=read)
     async def fnv_vats_odds(target: Ref | None = None, limb: Annotated[int, Field(ge=-1, le=14)] | None = None,
-                            include_terms: bool = True) -> result_type:
+                            include_terms: bool = True, action: Literal['odds', 'queue'] = 'odds') -> result_type:
         """VATS hit chance for every target and limb VATS offers now (or a given target), computed with the game's
         CombatFormulas::GetVATSChanceToHit and the perk layer, with the percent the menu shows next to what it
-        stored. terms explains the gun formula: spread cone at the distance, target area, visibility, limb to-hit
-        and the settings involved. Without VATS open, pass target (and limb) to compute as if fully visible."""
-        return await invoke('fnv_vats_odds', lambda: world.vats_odds(target, limb, include_terms))
+        stored. Without VATS open, pass target (and limb) to compute as if fully visible. queue: VATS mode and
+        command queue."""
+        if action == 'queue':
+            return await invoke('fnv_vats_odds', lambda: gameplay.vats_queue(), action='queue')
+        return await invoke('fnv_vats_odds', lambda: world.vats_odds(target, limb, include_terms), action='odds')
 
     @server.tool(annotations=control)
     async def fnv_window(action: Literal['status', 'release_mouse', 'capture_mouse', 'unpause', 'background',
@@ -1974,12 +2122,13 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                            plugin: Annotated[str, Field(max_length=100)] | None = None,
                            source: Literal['engine', 'havok'] | None = None,
                            limit: Annotated[int, Field(ge=1, le=500)] = 100, offset: Annotated[int, Field(ge=0)] = 0,
-                           brief: bool = False, top: Annotated[int, Field(ge=1, le=100)] = 10) -> result_type:
+                           brief: bool = False, top: Annotated[int, Field(ge=1, le=100)] = 10,
+                           preset: Literal['pathing'] | None = None) -> result_type:
         """The engine's own warnings, such as "Form (id) in file X has wrong type", missing files and script
         problems. They exist only when xNVSE's config has [Logging] EnableGameErrorLog=1; xNVSE then writes
         falloutnv_error.log (engine) and falloutnv_havok.log (Havok) in the game folder. status: is the setting on,
-        the files, what to do next. enable: set it in xNVSE's config (a file in the MO2 overwrite folder or mod that
-        the game reads; other lines stay); it takes effect at the next game start. read: lines since the mark
+        the files, what to do next. enable: set it in xNVSE's config (MO2 overwrite folder or a mod; other
+        lines stay), from the next start. read [preset=pathing]: lines since the mark
         (since=start: whole files; a number: from that line) with filters category (MASTERFILE, SCRIPTS, MODELS,
         TEXTURES, ANIMATION, AI, Audio, other), text, plugin, source; paged. summary: counts per category and
         plugin, and the most repeated messages with ids and numbers masked. clear: remember the end of the files
@@ -1988,7 +2137,7 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         summary then show the warnings live, with the calling function (fnv_session start turns it on)."""
         return await invoke('fnv_warnings', lambda: warnings_for_live(live).run(
             action, mode=mode, since=since, category=category, text=text, plugin=plugin, source=source, limit=limit,
-            offset=offset, brief=brief, top=top), 'control' if action in ('enable', 'capture') else 'read',
+            offset=offset, brief=brief, top=top, preset=preset), 'control' if action in ('enable', 'capture') else 'read',
             # capture with no mode starts the capture: only mode=status is a read (S7 review I1)
             action='capture_status' if action == 'capture' and mode == 'status' else action)
 
@@ -1998,15 +2147,24 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                            clock: Literal['game', 'real'] = 'game',
                            predicate: Annotated[str, Field(min_length=1, max_length=2000)] | None = None,
                            loaded: bool = False,
+                           settled: bool = False,
                            timeout: Annotated[int, Field(ge=1, le=600)] = 60,
                            max_frames: Annotated[int, Field(ge=1, le=10000)] = 3600) -> result_type:
         """Block inside the game until one condition holds, in one request: frames=N (N frames pass), seconds=S with
-        clock game (game seconds, scaled by the time multiplier) or real (wall seconds at the current frame rate),
-        predicate=TEXT (a compiled condition, for example "frame >= 500" or "[0x011DEA0C]:u8 == 1"), or loaded (the
-        game has finished loading and is simulating: loading flag and menu mode clear, the frame delta above 0, two
-        frames run, and the player has a parent cell). Exactly one condition. The wait runs frames even while the gate
-        is held or open; if the gate was open before, it is opened again at the stop. timeout is in real seconds;
+        clock game (scaled by the time multiplier) or real, predicate=TEXT (a compiled condition, such as "frame >=
+        500" or "[0x011DEA0C]:u8 == 1"), loaded (loading flag and menu mode clear, two frames run, the player in a
+        cell) or settled (IO idle, no loading in each of frames=k frames (30),
+        loaded cells attached, no reference gaining 3D; a timeout says what was busy). One condition.
+        Frames run even while the gate is held; an open gate is opened again. timeout is in real seconds;
         max_frames caps a predicate wait."""
+        def settled_():
+            if seconds is not None or predicate is not None or loaded:
+                raise ValueError('settled takes frames (the quiet window) only, not seconds, predicate or loaded')
+            from .fnv_determinism import Settled
+            return Settled(live, wait_for).run(frames, timeout)
+
+        if settled:
+            return await invoke('fnv_wait_for', settled_, 'read')
         return await invoke('fnv_wait_for', lambda: wait_for.run(
             frames=frames, seconds=seconds, clock=clock, predicate=predicate, loaded=loaded,
             timeout_seconds=timeout, max_frames=max_frames), 'read')
@@ -2172,31 +2330,42 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                             'read' if is_read else 'act')
 
     @server.tool(annotations=control)
-    async def fnv_replay(action: Literal['record', 'stop', 'play', 'list'],
+    async def fnv_replay(action: Literal['record', 'stop', 'play', 'list', 'verify'],
                          name: Annotated[str, Field(max_length=60)] | None = None,
                          seed: Annotated[int, Field(ge=0, le=0xFFFFFFFF)] | None = None,
-                         load: bool = True) -> result_type:
-        """Record input frame by frame and play it again. record name [seed]: save the game as the start, seed the
-        random number generator, and keep every input job sent through the bridge (fnv_input, fnv_play, fnv_test steps)
-        with its frame. stop: write the replay. play name [load]: load the start save, seed again, and step the frame
-        gate to each job's frame; the game is left held at the end (fnv_time release). list: saved
-        replays."""
-        return await invoke('fnv_replay', lambda: replay_tools.run(action, name=name, seed=seed, load=load),
+                         load: bool = True,
+                         against: Annotated[str, Field(max_length=60)] | None = None) -> result_type:
+        """Record input frame by frame and play it again. record name [seed]: save the start, seed the random
+        numbers, keep every input job sent through the bridge (fnv_input, fnv_play, fnv_test steps) with its frame.
+        stop: write it. play name [load]: load the start, seed again, step the frame gate to each job's frame; the game
+        is left held (fnv_time release). list: saved replays. verify: play twice (or once, against a kept run) and
+        name the first frame, field and entity that differ, with that frame's draws by caller."""
+        return await invoke('fnv_replay', lambda: replay_tools.run(action, name=name, seed=seed, load=load,
+                                                                   against=against),
                             'read' if action == 'list' else 'control', action=action)
 
     @server.tool(annotations=act)
-    async def fnv_render(action: Literal['toggle', 'imagespace', 'shaders', 'lights'],
+    async def fnv_render(action: Literal['toggle', 'imagespace', 'shaders', 'lights',
+                                         'sky', 'imagespace_state', 'lighting'],     # task 5 (nt-render)
                          name: Annotated[str, Field(max_length=80)] | None = None,
                          arg: Annotated[str, Field(max_length=40)] | None = None,
                          remove: bool = False,
-                         ref: Ref | None = None) -> result_type:
+                         ref: Ref | None = None,
+                         allow_unproven: bool = False,
+                         offset: Annotated[int, Field(ge=0)] = 0) -> result_type:
         """Render controls that still work in retail. toggle name=<wireframe, sky, grass, trees, leaves, lod, menus,
         borders, primitives (trigger and activator volumes drawn), collision, test_light, motion_blur,
-        eof_imagespace, debug_text> [arg]: the game's own console toggle, with its flag before and after; run it
-        again to undo. imagespace name=<IMAD form> [remove]: apply or remove an image-space modifier. shaders:
-        RefreshShaders. lights [ref]: the scene lights with their positions, nearest to ref first."""
-        return await invoke('fnv_render', lambda: render_tools.run(action, name=name, arg=arg, remove=remove, ref=ref),
-                            'read' if action == 'lights' else 'act')
+        eof_imagespace, debug_text, navmesh, pathing_info, obstacles> [arg]: the game's console toggle, flag before
+        and after; run again to undo. imagespace name=<IMAD form> [remove]: apply or remove an image-space modifier. shaders:
+        RefreshShaders. lights [ref]: the scene lights with their positions, nearest to ref first. sky,
+        imagespace_state, lighting [ref, offset]: weather, image-space and light state."""
+        # task 5 (nt-render): sky, imagespace_state and lighting read; lighting with allow_unproven calls the engine.
+        # task 1 (nt-path-read): every toggle (the obstacles engine toggle too) is act.
+        kind = 'read' if action in ('lights', 'sky', 'imagespace_state') or (
+            action == 'lighting' and not (allow_unproven and ref)) else 'act'
+        return await invoke('fnv_render', lambda: render_tools.run(action, name=name, arg=arg, remove=remove, ref=ref,
+                                                                   allow_unproven=allow_unproven, offset=offset),
+                            kind)
 
     @server.tool(annotations=act)
     async def fnv_shader(action: Literal['compile', 'engine_list', 'engine_show', 'template', 'effect_add',
@@ -2341,12 +2510,19 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         corner message (text, seconds) so a person watching sees what the agent does (needs full control)."""
         return await invoke('fnv_hud', lambda: eyes.hud(action, text, seconds), 'read' if action == 'read' else 'act')
 
-    @server.tool(annotations=read)
-    async def fnv_visibility(ref: Ref) -> result_type:
-        """Why a reference does not draw: checks in order (no 3D, deleted, disabled, culled node, zero scale, empty
-        bound, first person, other cell, outside the view, behind something) and stops at the first cause, listing
-        the rest as also. Says what it could not check (fades, LOD, portals, shader alpha)."""
-        return await invoke('fnv_visibility', lambda: eyes.visibility(ref))
+    @server.tool(annotations=act)
+    async def fnv_visibility(ref: Ref, action: Literal['check', 'fade', 'draw'] = 'check',
+                             frames: Annotated[int, Field(ge=1, le=600)] = 60,
+                             allow_unproven: bool = False) -> result_type:
+        """Why a reference does not draw. check: in order (no 3D, deleted, disabled, culled node, zero scale, empty
+        bound, first person, other cell, outside the view, behind something), the first cause and the rest as also.
+        fade: its fade state. draw: per frame, culled or drawn (short-lived hooks)."""
+        if action == 'fade':
+            return await invoke('fnv_visibility', lambda: render_state.fade(ref), action=action)
+        if action == 'draw':
+            return await invoke('fnv_visibility', lambda: render_state.draw(ref, frames, allow_unproven),
+                                action=action)
+        return await invoke('fnv_visibility', lambda: eyes.visibility(ref), action=action)
 
     @server.tool(annotations=act)
     async def fnv_play(action: Literal['goto', 'look_at', 'activate', 'talk', 'loot', 'equip', 'use', 'drop', 'stop'],
@@ -2420,7 +2596,7 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         return await invoke('fnv_asset', lambda: asset_tools.run(action, **args), kind, action=action)
 
     @server.tool(annotations=act)
-    async def fnv_form(action: Literal['create', 'reload', 'changes', 'bytes', 'delete'],
+    async def fnv_form(action: Literal['create', 'reload', 'changes', 'bytes', 'delete', 'pending'],
                        type: Annotated[str, Field(pattern=r'^[A-Za-z_]{4}$')] | None = None,
                        clone: Ref | None = None,
                        name: Annotated[str, Field(max_length=100)] | None = None,
@@ -2430,16 +2606,16 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                        form: Ref | None = None,
                        since_seconds: Annotated[float, Field(gt=0, le=31 * 86400, description=(
                            'changes: only the last N seconds (instead of since)'))] | None = None) -> result_type:
-        """Forms at run time. create type=<STAT, MISC, ARMO, ...> makes an empty form, or clone=<base form> a copy
-        (name sets its name); ready for fnv_form_edit and fnv_place. reload plugin=<name, or the rebuilt file's path: the
-        running game locks its own plugin files> after rebuilding it: the
-        changed fields of its records (name, models, value, weight, health, armour rating and threshold) go into the
-        live forms and the references using a changed model rebuild their 3D; new records and other types are listed
-        as needing a restart. changes: what this session created, edited and placed. bytes form: the live form as
-        record bytes from the engine's own writer (SaveForm), decoded field by field (runtime form ids). delete
-        form: remove a form this session created (flagged deleted and temporary)."""
+        """Forms at run time. create type=<STAT, MISC, ...> makes an empty form, or clone=<base form> a copy (name
+        sets its name). reload plugin=<name or rebuilt file's path>: its records' changed fields (name, models, value,
+        weight, health, armour) go into the live forms, refs with a changed model rebuild their 3D; new records and
+        other types need a restart. changes: what this session created, edited and placed. bytes form: the live form
+        as record bytes from the engine's writer (SaveForm), decoded. delete form: remove a form this session made.
+        pending form: its change flags now, and whether the next save writes it."""
         # bytes writes the engine's record buffer global and calls SaveForm for the call: act (Y3)
-        is_read = action == 'changes'
+        is_read = action in ('changes', 'pending')
+        if action == 'pending':
+            return await invoke('fnv_form', lambda: saves_cells.form_pending(form))
         args = {'type': type, 'clone': clone, 'name': name, 'plugin': plugin, 'records': records, 'since': since,
                 'form': form}
 
@@ -2664,43 +2840,55 @@ def register(server, project, annotations, result_type, maintain=False, offline=
                             'act' if action in acts else 'read')
 
     @server.tool(annotations=act)
-    async def fnv_physics(action: Literal['controller', 'body', 'set', 'triggers', 'projectiles', 'query', 'layers'],
+    async def fnv_physics(action: Literal['controller', 'body', 'set', 'triggers', 'projectiles', 'query', 'layers',
+                                          'collide', 'world', 'water', 'ragdoll'],
                           ref: Ref | None = None,
+                          target: Ref | None = None,
                           velocity: list[float] | None = None,
                           angular_velocity: list[float] | None = None,
                           impulse: list[float] | None = None,
                           seconds: Annotated[float, Field(gt=0, le=60)] = 5.0,
                           position: list[float] | None = None,
-                          radius: Annotated[float, Field(gt=0, le=4096)] = 64.0) -> result_type:
-        """Physics. controller ref: the actor's character controller, state (on ground, in air, swimming...), fall
-        time and fall distance. body ref: 3D root to collision object to Havok body,
-        each object's class, and the body's velocity. set ref: velocity, angular_velocity or impulse on a body
-        (woken); on an actor, velocity pushes it. triggers seconds [ref]: trigger enter, inside and leave events
-        as scripts get them, with frames. projectiles: what is in flight (weapon, shooter, position, distance travelled). query position
-        radius: is the spot free (six rays). layers: the collision layer names."""
-        return await invoke('fnv_physics', lambda: physics_tools.run(action, ref=ref, velocity=velocity,
+                          radius: Annotated[float, Field(gt=0, le=4096)] = 64.0,
+                          allow_unproven: bool = False) -> result_type:
+        """Physics. controller ref: character controller state, fall time and distance. body ref: 3D root to Havok
+        body, velocity. set ref: velocity, angular_velocity or impulse (an actor: a push). triggers seconds [ref]:
+        trigger events. projectiles: in flight. query position radius: is the spot free. layers: layer names.
+        collide ref target: would they collide, and the filter step that decides. world [ref]: the Havok world
+        (stepping, islands). water ref|position: surface, depth. ragdoll ref: bodies, constraint limits."""
+        return await invoke('fnv_physics', lambda: physics_tools.run(action, ref=ref, target=target, velocity=velocity,
                                                                      angular_velocity=angular_velocity,
                                                                      impulse=impulse, seconds=seconds, position=position,
-                                                                     radius=radius),
-                            # bug hunt 2026-11-18: triggers installs a code hook (record_hooks)
-                            'act' if action in ('set', 'triggers') else 'read')
+                                                                     radius=radius, allow_unproven=allow_unproven),
+                            # bug hunt 2026-11-18: triggers installs a code hook (record_hooks). collide with
+                            # allow_unproven calls a function with no proven name: act, as fnv_engine_call is (task 7
+                            # review I1); world and water call proven pure functions only
+                            'act' if action in ('set', 'triggers') or (action == 'collide' and allow_unproven)
+                            else 'read')
 
     @server.tool(annotations=act)
     async def fnv_systems(action: Literal['formulas', 'formula', 'sweep', 'progression', 'needs', 'perk', 'barter',
-                                          'zone', 'crime'],
+                                          'zone', 'crime', 'reputation', 'challenges', 'stats'],
                           name: Annotated[str, Field(max_length=200)] | None = None,
                           args: list[Any] | None = None,
                           index: Annotated[int, Field(ge=0, le=15)] | None = None,
                           start: float | None = None, stop: float | None = None,
-                          steps: Annotated[int, Field(ge=1, le=100)] = 10) -> result_type:
+                          steps: Annotated[int, Field(ge=1, le=100)] = 10,
+                          limit: Annotated[int, Field(ge=1, le=500)] = 100) -> result_type:
         """Game systems. formulas: the catalog (skill value, XP for a level, walk and run speed, item
         value by condition, force-lock chance). formula name args: call it (or any engine function by name) with
         those inputs, guarded. sweep name args index start stop [steps]: one argument over a range. progression:
         level, XP, the XP the next level needs. needs: hardcore values and radiation. perk name=<PERK>: can the player
         take it now, and the requirement or condition that fails. barter args=[items] [name=vendor]: buy and sell
-        price of each item as the barter menu computes them (skill multipliers, perks on the buy price). zone
-        name=<ECZN>: the level the zone uses now, its minimum and maximum. crime: karma (New Vegas keeps no
-        bounty)."""
+        price of each item as the barter menu computes them. zone
+        name=<ECZN>: its level now, minimum and maximum. crime: karma (New Vegas keeps no
+        bounty). reputation, challenges, stats [name]: fame/infamy, challenge progress, misc stats."""
+        if action == 'reputation':
+            return await invoke('fnv_systems', lambda: gameplay.reputation(name, limit), 'read', action=action)
+        if action == 'challenges':
+            return await invoke('fnv_systems', lambda: gameplay.challenges(name, limit), 'read', action=action)
+        if action == 'stats':
+            return await invoke('fnv_systems', lambda: gameplay.stats(name, limit), 'read', action=action)
         return await invoke('fnv_systems', lambda: systems_tools.run(action, name=name, args=args, index=index,
                                                                      start=start, stop=stop, steps=steps), 'read', action=action)
 

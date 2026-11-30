@@ -165,7 +165,7 @@ EXAMPLES = {
     'fnv_combat': {'actor': 'GSSunnySmilesREF'},
     'fnv_detection': {'observer': 'GSSunnySmilesREF'},
     'fnv_reaction': {'actor': 'GSSunnySmilesREF'},
-    'fnv_pathing': {'actor': 'GSSunnySmilesREF'},
+    'fnv_pathing': {'action': 'actor', 'actor': 'GSSunnySmilesREF'},
     'fnv_damage_log': {'action': 'read'},
     'fnv_vats_odds': {'target': 'crosshair'},
     'fnv_perk_entries': {'action': 'start', 'entry_point': 0},
@@ -270,6 +270,10 @@ ACTIONS = {
         'orbit': 'A camera around a reference, looking at its centre.',
         'pov': 'Switch to first or third person.',
         'restore': "Back to the player's own view."},
+    'fnv_cell_grid': {
+        'grid': 'The loaded cells, each with why it is loaded.',
+        'reset': "Will a cell reset on its next load, by the engine's rule; force=true marks it.",
+        'stream': "Cell-load tasks alive now, with the engine's own labels."},
     'fnv_class': {
         'layout': 'Fields with offsets and types, class size and base classes.',
         'tree': 'Base classes and derived classes from the game\'s RTTI.',
@@ -337,7 +341,8 @@ ACTIONS = {
         'reload': "Apply a rebuilt plugin's changed fields to the live forms.",
         'changes': 'What this session created, edited and placed.',
         'bytes': 'A live form as record bytes, decoded field by field.',
-        'delete': 'Remove a form this session created.'},
+        'delete': 'Remove a form this session created.',
+        'pending': 'The change flags the game holds for a form now; does the next save write it.'},
     'fnv_func': {
         'find': 'Search engine functions by name, code text, regex or address.',
         'code': "One function's decompiled source with its signature and proof status.",
@@ -379,7 +384,8 @@ ACTIONS = {
         'refcount': "Who increments and decrements an object's reference count."},
     'fnv_menu': {
         'state': 'Interface mode, the menu stack, visible menus and an open message box.',
-        'tiles': "A menu's live tile tree with trait values."},
+        'tiles': "A menu's live tile tree with trait values.",
+        'bindings': "What drives a tile's traits, what reads them, and running fades."},
     'fnv_name_oracle': {
         'run': "Compare a function's results with values the game already knows on the same objects.",
         'purity': 'Check that a function writes nothing but its own stack.',
@@ -419,6 +425,26 @@ ACTIONS = {
         'text': 'Draw words on screen.',
         'marker': 'Place a visible marker object at a position or reference.',
         'clear': 'Remove the texts and markers this tool made.'},
+    'fnv_pathing': {
+        'actor': "One actor's path: mover state, request, points, handler, reasons it fails.",
+        # ---- task 1 (nt-path-read) ----
+        'navmesh': 'The navmesh triangle under a point or ref, or the navmeshes of a cell.',
+        'scan': 'Stuck actors nearby and pairs blocking each other.',
+        'door': 'Why actors will not use a door.',
+        'virtual': 'Will an unloaded actor walk or teleport.',
+        'obstacles': 'Placed objects cutting the navmesh.',
+        # ---- end task 1 ----
+        # ---- task 2 (nt-path-act) ----
+        'goto': 'Make an NPC walk to a reference or point with the engine SetPathfindingGoal.',
+        'record': 'Every path goal and build for a few seconds: who, where, how long, failed or not.',
+        'record_start': 'Start recording path goals and builds; the hooks stay until record_stop.',
+        'record_read': 'The goals and builds recorded since the last read.',
+        'record_stop': 'Remove the recording hooks and return what was not read yet.',
+        'route': 'The door chain from the player to a reference and the segment that breaks.',
+        'compare': 'Send an NPC, sample where it walks and compare with the expected path.',
+        'queue': 'A histogram of path build times (why NPCs wait before they move).',
+        # ---- end task 2 ----
+    },
     'fnv_perk_entries': {
         'start': 'Hook the perk entry-point dispatcher, for all entry points or one.',
         'read': 'Each recorded check where a perk changed a value, before and after.',
@@ -438,7 +464,11 @@ ACTIONS = {
         'triggers': 'Trigger enter, inside and leave events for some seconds.',
         'projectiles': 'Projectiles in flight.',
         'query': 'Whether a spot is free, by rays in six directions.',
-        'layers': 'The collision layer names.'},
+        'layers': 'The collision layer names.',
+        'collide': 'Would two bodies collide, and which step of the filter rule decides it.',
+        'world': "The cell's Havok world: stepping, islands, entities, pending operations.",
+        'water': 'The water surface and depth at a point or a reference.',
+        'ragdoll': "An actor's ragdoll bodies and constraint limits."},
     'fnv_place': {
         'at': 'Place a base form at a position, near a reference, or in front of the player.',
         'array': 'Place several copies in a row, grid or circle.',
@@ -485,21 +515,46 @@ ACTIONS = {
         'show': 'One record decoded, every version in load order and what each override changed.',
         'find': 'Records in every active plugin by EditorID, name or form id.',
         'users': 'Everything that references a record.'},
+    'fnv_visibility': {
+        'check': 'Why a reference does not draw: the first cause found.',
+        'fade': 'Its fade distances and fade state against the engine rule.',
+        'draw': 'Per frame for some frames: reached by the culler, drawn by the renderer.'},
     'fnv_render': {
-        'toggle': "A console render toggle (wireframe, collision, sky...); run it again to undo.",
+        'toggle': "A console render toggle (wireframe, collision, sky, navmesh, pathing_info...); run it again to "
+                  "undo.",
         'imagespace': 'Apply or remove an image-space modifier.',
         'shaders': 'Reload the shaders.',
-        'lights': 'The scene lights, nearest first.'},
+        'lights': 'The scene lights, nearest first.',
+        'sky': 'Current and previous weather, the blend, the climate and region weather lists.',
+        'imagespace_state': 'Live image-space modifiers with strength, and the active image-space effects.',
+        'lighting': 'Shadow casters, the lights on a reference, fog, and the light value at it.'},
     'fnv_replay': {
         'record': 'Save the game as the start, seed the random numbers and record input frame by frame.',
         'stop': 'Write the replay.',
         'play': 'Load the start save and play the input again at the same frames.',
-        'list': 'Saved replays.'},
+        'list': 'Saved replays.',
+        'verify': 'Play with a run fingerprint and name the first frame, field and entity that differ.'},
+    'fnv_events': {
+        'read': 'Loads, saves and script errors the companion kept, and subscribed xNVSE events.',
+        'timeline': 'The always-on recorder: stages (with the script), quests, activation, AI, combat, cells.',
+        'timeline_start': 'Turn the timeline hooks on (fnv_session start does it).',
+        'timeline_stop': 'Turn the timeline hooks off.'},
+    'fnv_rng': {
+        'state': "The generator's index and last value.",
+        'seed': 'Seed it like MersenneTwister::Seed.',
+        'draws': 'Count the draws of N frames by the function that asked.'},
+    'fnv_save_inspect': {
+        'inspect': 'Decode a save: header, plugins, globals and changed forms.',
+        'check': 'Is the save safe with the plugins and scripts now (variables shifted by index).',
+        'baseline': "Record the save's script variable tables, right after saving, for check."},
     'fnv_script_coverage': {
         'start': 'Record every script statement that runs.',
         'stop': 'Per script, the share of lines run and the lines never run.',
         'run': 'Start, run every scenario of a folder, stop.',
         'report': 'The numbers so far.'},
+    'fnv_script_instances': {
+        'list': 'Running quest and object script instances with variables.',
+        'why': 'The first engine gate that keeps a quest, ref or script from running.'},
     'fnv_script_debug': {
         'break': 'Set, list or clear script breakpoints by line, opcode or condition.',
         'status': 'The stopped script, line and reference.',
@@ -553,7 +608,27 @@ ACTIONS = {
         'perk': 'Can the player take a perk now, and what fails.',
         'barter': 'Buy and sell prices of items as the barter menu computes them.',
         'zone': 'The level an encounter zone uses now.',
-        'crime': 'Karma (New Vegas keeps no bounty).'},
+        'crime': 'Karma (New Vegas keeps no bounty).',
+        'reputation': 'Fame, infamy and rank for every faction reputation.',
+        'challenges': 'Progress and completion of every challenge.',
+        'stats': 'The 43 misc stats (Stats menu, GetPCMiscStat).'},
+    'fnv_effects': {
+        'list': 'Active effects of an actor.',
+        'log': 'Each attempt to apply an effect: added, stacked or refused, and why.'},
+    'fnv_actor_ai': {
+        'state': 'What an actor is doing: package, process, combat target, detection.',
+        'barks': 'The follower bark queue and teammates.',
+        'census': 'Which actor is in which process list.'},
+    'fnv_reaction': {
+        'relation': 'How two actors relate and the rule that decides hostility.',
+        'crimes': 'The crimes on record: witnesses, reported, guards responding.'},
+    'fnv_combat': {
+        'state': "An actor's combat controller.",
+        'plan': 'What the combat planner searched: nodes, dead ends, costs.',
+        'threat': 'Threat map, reserved cover and the strategy of each group.'},
+    'fnv_vats_odds': {
+        'odds': 'VATS hit chance per target and limb.',
+        'queue': 'The VATS mode and command queue.'},
     'fnv_test': {
         'run': 'Run one scenario file or inline YAML and report each step.',
         'run_all': 'Run every scenario in a folder.',
@@ -562,7 +637,8 @@ ACTIONS = {
         'save': 'Save the current game as a named test save.',
         'load': 'Load a test save and wait until gameplay.',
         'list': 'The test saves.',
-        'delete': 'Delete a test save.'},
+        'delete': 'Delete a test save.',
+        'gate': 'Which GetSavingAllowed condition refuses a save now.'},
     'fnv_threads': {
         'list': 'Every game thread, what it runs, and the spin locks.',
         'hang': 'Sample the stacks of a frozen game and say where it is stuck.'},
@@ -596,7 +672,7 @@ ACTIONS = {
     'fnv_warnings': {
         'status': 'Is the warning log on, which files, and what to do next.',
         'enable': "Turn the warning log on in xNVSE's config (takes effect at the next start).",
-        'read': 'Warning lines since the mark, filtered and paged.',
+        'read': 'Warning lines since the mark, filtered and paged (preset=pathing: pathing and navmesh lines).',
         'summary': 'Counts by category and plugin, and the most repeated messages.',
         'clear': 'Set the mark at the end of the files.',
         'capture': "Hook the engine's warning function live (mode start, stop, status)."},

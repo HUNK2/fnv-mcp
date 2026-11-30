@@ -9,6 +9,33 @@ Entry: {'by': the parameter that picks the action (default 'action'), 'common': 
 'actions': {action: parameters it takes}}."""
 
 ACTION_PARAMS = {
+    'fnv_physics': {'actions': {
+        'controller': {'ref'},
+        'body': {'ref'},
+        'set': {'ref', 'velocity', 'angular_velocity', 'impulse'},
+        'triggers': {'seconds', 'ref'},
+        'projectiles': set(),
+        'query': {'position', 'radius'},
+        'layers': set(),
+        'collide': {'ref', 'target', 'allow_unproven'},
+        'world': {'ref'},
+        'water': {'ref', 'position'},
+        'ragdoll': {'ref'},
+    }},
+    'fnv_events': {'actions': {
+        'read': {'since', 'subscribe', 'unsubscribe', 'sink_since', 'ref'},
+        'timeline': {'since', 'ref', 'quest', 'kinds', 'limit'},
+        'timeline_start': {'kinds'},
+        'timeline_stop': {'kinds'},
+    }},
+    'fnv_rng': {'actions': {'state': {'seed'}, 'seed': {'seed'}, 'draws': {'frames', 'seconds'}}},
+    'fnv_replay': {'actions': {
+        'record': {'name', 'seed'},
+        'stop': set(),
+        'play': {'name', 'load'},
+        'list': set(),
+        'verify': {'name', 'load', 'against'},
+    }},
     'fnv_shader': {'actions': {
         'compile': {'source', 'profile'},
         'engine_list': {'filter'},
@@ -129,12 +156,97 @@ ACTION_PARAMS = {
     'fnv_menu': {'actions': {
         'state': set(),
         'tiles': {'menu', 'path', 'depth', 'max_tiles', 'traits'},
+        'bindings': {'menu', 'path', 'traits'},          # task 5 (nt-render)
+    }},
+    # task 5 (nt-render): fnv_render state reads and fnv_visibility fade / draw
+    'fnv_render': {'actions': {
+        'toggle': {'name', 'arg', 'allow_unproven'},     # allow_unproven: task 1 obstacles toggle
+        'imagespace': {'name', 'remove'},
+        'shaders': set(),
+        'lights': {'ref'},
+        'sky': set(),
+        'imagespace_state': set(),
+        'lighting': {'ref', 'allow_unproven', 'offset'},
+    }},
+    'fnv_visibility': {'common': {'ref'}, 'actions': {
+        'check': set(),
+        'fade': set(),
+        'draw': {'frames', 'allow_unproven'},
     }},
     'fnv_test': {'actions': {
         'run': {'path', 'yaml', 'name', 'relaunch_on_crash'},
         'run_all': {'folder'},
         'steps': {'steps', 'name', 'start', 'plugins', 'setup', 'teardown', 'deterministic', 'repeat',
                   'timeout_seconds', 'relaunch_on_crash'},
+    }},
+    # tool build task 6 (gameplay AI): the older action of each tool is its default
+    'fnv_effects': {'actions': {
+        'list': {'ref'},
+        'log': {'mode', 'ref', 'limit'},
+    }},
+    'fnv_actor_ai': {'actions': {
+        'state': {'ref'},
+        'barks': set(),
+        'census': {'ref', 'limit'},
+    }},
+    'fnv_reaction': {'actions': {
+        'relation': {'actor', 'other'},
+        'crimes': {'actor', 'limit'},
+    }},
+    'fnv_combat': {'actions': {
+        'state': {'actor'},
+        'plan': {'mode', 'actor', 'limit'},
+        'threat': {'actor', 'limit'},
+    }},
+    'fnv_vats_odds': {'actions': {
+        'odds': {'target', 'limb', 'include_terms'},
+        'queue': set(),
+    }},
+    'fnv_systems': {'actions': {
+        'formulas': set(),
+        'formula': {'name', 'args'},
+        'sweep': {'name', 'args', 'index', 'start', 'stop', 'steps'},
+        'progression': set(),
+        'needs': set(),
+        'perk': {'name'},
+        'barter': {'args', 'name'},
+        'zone': {'name'},
+        'crime': set(),
+        'reputation': {'name', 'limit'},
+        'challenges': {'name', 'limit'},
+        'stats': {'name', 'limit'},
+    }},
+    # fnv_pathing: task 1 read actions (navmesh .. obstacles) and task 2 act actions (goto .. queue)
+    'fnv_pathing': {'actions': {
+        'actor': {'actor'},
+        # ---- task 1 (nt-path-read) ----
+        'navmesh': {'position', 'ref', 'radius', 'limit', 'offset'},
+        'scan': {'radius', 'wait', 'limit', 'offset'},
+        'door': {'ref'},
+        'virtual': {'actor'},
+        'obstacles': {'ref', 'allow_unproven', 'limit', 'offset'},
+        # ---- end task 1 ----
+        # ---- task 2 (nt-path-act) ----
+        'goto': {'actor', 'to', 'position', 'radius', 'seconds'},
+        'record': {'actor', 'seconds', 'limit', 'offset', 'allow_unproven'},
+        'record_start': {'actor', 'allow_unproven'},
+        'record_read': {'limit', 'offset'},
+        'record_stop': {'limit', 'offset'},
+        'route': {'to'},
+        'compare': {'actor', 'to', 'position', 'radius', 'seconds', 'expected', 'tolerance', 'limit',
+                    'allow_unproven'},
+        'queue': {'seconds', 'limit', 'allow_unproven'},
+        # ---- end task 2 ----
+    }},
+    # TOOL-BUILD-PLAN task 4 (saves, scripts, cells)
+    'fnv_script_instances': {'actions': {'list': {'of', 'script', 'include_variables', 'limit'}, 'why': {'of'}}},
+    'fnv_test_save': {'actions': {'save': {'name'}, 'load': {'name', 'timeout_seconds'}, 'list': set(),
+                                  'delete': {'name'}, 'gate': set()}},
+    'fnv_cell_grid': {'actions': {'grid': set(), 'reset': {'cell', 'force'}, 'stream': {'limit', 'offset'}}},
+    'fnv_save_inspect': {'common': {'save'}, 'actions': {
+        'inspect': {'types', 'forms', 'limit', 'offset', 'screenshot'},
+        'check': {'plugin'},
+        'baseline': set(),
     }},
 }
 

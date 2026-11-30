@@ -445,7 +445,7 @@ Example:
 
 **Kind:** act · **Toolset:** game
 
-Forms at run time. create type=<STAT, MISC, ARMO, ...> makes an empty form, or clone=<base form> a copy (name sets its name); ready for fnv_form_edit and fnv_place. reload plugin=<name, or the rebuilt file's path: the running game locks its own plugin files> after rebuilding it: the changed fields of its records (name, models, value, weight, health, armour rating and threshold) go into the live forms and the references using a changed model rebuild their 3D; new records and other types are listed as needing a restart. changes: what this session created, edited and placed. bytes form: the live form as record bytes from the engine's own writer (SaveForm), decoded field by field (runtime form ids). delete form: remove a form this session created (flagged deleted and temporary).
+Forms at run time. create type=<STAT, MISC, ...> makes an empty form, or clone=<base form> a copy (name sets its name). reload plugin=<name or rebuilt file's path>: its records' changed fields (name, models, value, weight, health, armour) go into the live forms, refs with a changed model rebuild their 3D; new records and other types need a restart. changes: what this session created, edited and placed. bytes form: the live form as record bytes from the engine's writer (SaveForm), decoded. delete form: remove a form this session made. pending form: its change flags now, and whether the next save writes it.
 
 **Actions:**
 
@@ -454,16 +454,17 @@ Forms at run time. create type=<STAT, MISC, ARMO, ...> makes an empty form, or c
 - `changes`: What this session created, edited and placed.
 - `bytes`: A live form as record bytes, decoded field by field.
 - `delete`: Remove a form this session created.
+- `pending`: The change flags the game holds for a form now; does the next save write it.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `action` | string | `create`, `reload`, `changes`, `bytes`, `delete` | required | create makes an empty or cloned form; reload applies a rebuilt plugin's changed fields to live forms; changes lists what this session made; bytes decodes a live form's record bytes; delete removes a form made this session. |
+| `action` | string | `create`, `reload`, `changes`, `bytes`, `delete`, `pending` | required | create makes an empty or cloned form; reload applies a rebuilt plugin's changed fields to live forms; changes lists what this session made; bytes decodes a live form's record bytes; delete removes a form made this session; pending: its change flags. |
 | `type` | string | pattern `^[A-Za-z_]{4}$` |  | For create: the four-letter record type of the new empty form, such as STAT, MISC or ARMO. |
 | `clone` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
 | `name` | string | up to 100 characters |  | For create: the name to give the new form. |
-| `plugin` | string | up to 200 characters |  | For reload: the plugin name or the path of the rebuilt plugin file to read changed records from. |
-| `records` | string[] | each: up to 128 characters |  | For reload: optional list of records to restrict the reload to. |
-| `since` | number |  |  | For changes: only report changes after this point in time (a number); leave null for everything this session. |
+| `plugin` | string | up to 200 characters |  | For reload: the plugin name or the rebuilt file's path. |
+| `records` | string[] | each: up to 128 characters |  | For reload: only these records. |
+| `since` | number |  |  | For changes: only changes after this time; null: the whole session. |
 | `form` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
 | `since_seconds` | number | above 0, up to 2678400 |  | changes: only the last N seconds (instead of since) |
 
@@ -526,7 +527,7 @@ Cast a ray through the game's Havok world (the engine's own TES::Pick): from sta
 | `from_ref` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
 | `to_ref` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
 | `layer` | string | `line_of_sight`, `path_pick`, `projectile` | `"line_of_sight"` | Which collision test to use: line_of_sight (default), path_pick or projectile. |
-| `ground_at` | object |  |  | Object with x and y in game units; instead of your ray, cast one straight down there and return the ground height (terrainHeight when it hits the landscape, onRef when an object is on top). |
+| `ground_at` | object |  |  | Object {x, y[, z]}: instead of your ray, cast one straight down there for the ground height (terrainHeight on the landscape, onRef on an object). Indoors give z: the ray starts 100 over it. |
 
 Example:
 
@@ -538,7 +539,7 @@ Example:
 
 **Kind:** act · **Toolset:** game
 
-Physics. controller ref: the actor's character controller, state (on ground, in air, swimming...), fall time and fall distance. body ref: 3D root to collision object to Havok body, each object's class, and the body's velocity. set ref: velocity, angular_velocity or impulse on a body (woken); on an actor, velocity pushes it. triggers seconds [ref]: trigger enter, inside and leave events as scripts get them, with frames. projectiles: what is in flight (weapon, shooter, position, distance travelled). query position radius: is the spot free (six rays). layers: the collision layer names.
+Physics. controller ref: character controller state, fall time and distance. body ref: 3D root to Havok body, velocity. set ref: velocity, angular_velocity or impulse (an actor: a push). triggers seconds [ref]: trigger events. projectiles: in flight. query position radius: is the spot free. layers: layer names. collide ref target: would they collide, and the filter step that decides. world [ref]: the Havok world (stepping, islands). water ref|position: surface, depth. ragdoll ref: bodies, constraint limits.
 
 **Actions:**
 
@@ -549,17 +550,23 @@ Physics. controller ref: the actor's character controller, state (on ground, in 
 - `projectiles`: Projectiles in flight.
 - `query`: Whether a spot is free, by rays in six directions.
 - `layers`: The collision layer names.
+- `collide`: Would two bodies collide, and which step of the filter rule decides it.
+- `world`: The cell's Havok world: stepping, islands, entities, pending operations.
+- `water`: The water surface and depth at a point or a reference.
+- `ragdoll`: An actor's ragdoll bodies and constraint limits.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `action` | string | `controller`, `body`, `set`, `triggers`, `projectiles`, `query`, `layers` | required | controller (actor state and fall), body (collision chain and velocity), set (velocity or impulse), triggers (record trigger events), projectiles (in flight), query (is a spot free), layers (collision layer names). |
+| `action` | string | `controller`, `body`, `set`, `triggers`, `projectiles`, `query`, `layers`, `collide`, `world`, `water`, `ragdoll` | required | controller, body, set (velocity or impulse), triggers, projectiles, query (spot free), layers, collide (pair rule), world (Havok world), water (surface), ragdoll. |
 | `ref` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `target` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
 | `velocity` | number[] |  |  | For action=set: [x, y, z] in game units per second (an actor: a push). |
 | `angular_velocity` | number[] |  |  | For action=set: [x, y, z] in radians per second. |
 | `impulse` | number[] |  |  | For action=set: [x, y, z], mass x units per second. |
 | `seconds` | number | above 0, up to 60 | `5.0` | For action=triggers: how long to record trigger events, in seconds. |
-| `position` | number[] |  |  | For action=query: [x, y, z] in game units of the spot to test. |
+| `position` | number[] |  |  | For action=query or water: [x, y, z] in game units. |
 | `radius` | number | above 0, up to 4096 | `64.0` | For action=query: radius in game units around the position to test for free space. |
+| `allow_unproven` | boolean |  | `false` | For action=collide: also run the rule in the engine (no proven name; needs engine_control full). |
 
 Example:
 
@@ -598,11 +605,23 @@ Example:
 
 ### fnv_cell_grid
 
-**Kind:** read · **Toolset:** game
+**Kind:** act · **Toolset:** game
 
-Which cells are loaded and why: the exterior grid around the player (uGridsToLoad), the current interior, the interior and exterior cell buffers, each cell with its grid coordinates and load state.
+grid: which cells are loaded and why: the exterior grid (uGridsToLoad), the interior, the cell buffers, each cell with its grid coordinates and load state. reset: will a cell reset on its next load (detach time, iHoursToRespawnCell, encounter zone); force=true marks it (undoable). stream: cell-load tasks alive now.
 
-No parameters.
+**Actions:**
+
+- `grid` (default): The loaded cells, each with why it is loaded.
+- `reset`: Will a cell reset on its next load, by the engine's rule; force=true marks it.
+- `stream`: Cell-load tasks alive now, with the engine's own labels.
+
+| Parameter | Type | Allowed | Default | What it is |
+| --- | --- | --- | --- | --- |
+| `action` | string | `grid`, `reset`, `stream` | `"grid"` | grid (default), reset or stream. |
+| `cell` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `force` | boolean |  | `false` | For reset: mark the cell to reset (full control). |
+| `limit` | integer | 1 to 500 | `50` | For stream: rows per page. Default 50. |
+| `offset` | integer | 0 or more | `0` | For stream: rows to skip. |
 
 Example:
 
@@ -740,13 +759,22 @@ Example:
 
 ### fnv_visibility
 
-**Kind:** read · **Toolset:** game
+**Kind:** act · **Toolset:** game
 
-Why a reference does not draw: checks in order (no 3D, deleted, disabled, culled node, zero scale, empty bound, first person, other cell, outside the view, behind something) and stops at the first cause, listing the rest as also. Says what it could not check (fades, LOD, portals, shader alpha).
+Why a reference does not draw. check: in order (no 3D, deleted, disabled, culled node, zero scale, empty bound, first person, other cell, outside the view, behind something), the first cause and the rest as also. fade: its fade state. draw: per frame, culled or drawn (short-lived hooks).
+
+**Actions:**
+
+- `check` (default): Why a reference does not draw: the first cause found.
+- `fade`: Its fade distances and fade state against the engine rule.
+- `draw`: Per frame for some frames: reached by the culler, drawn by the renderer.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
 | `ref` | string | up to 200 characters | required | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `action` | string | `check`, `fade`, `draw` | `"check"` | check (default), fade or draw. |
+| `frames` | integer | 1 to 600 | `60` | For draw: how many frames to watch, 1 to 600. Default 60. |
+| `allow_unproven` | boolean |  | `false` | For draw: also hook ShaderPassList::Add (decomp name). |
 
 Example:
 
@@ -781,21 +809,22 @@ Example:
 
 **Kind:** read · **Toolset:** game
 
-The game's menus. state (default): interface mode, the active menu, the menu stack, every visible menu by name, whether a loading screen is up, and an open message box with its title, text and buttons (labels and values), read from the interface manager and the message menu's tiles. tiles: a menu's live UI tile tree: each tile's path, class (TileRect, TileImage, TileText, ...) and trait values (_x, _y, _visible, _string, user traits...) named with the game's own trait table; path filters by a substring of the tile path; traits keeps only those trait names. For debugging UI mods. fnv_ui_do acts on menus.
+The game's menus. state (default): interface mode, the active menu, the menu stack, every visible menu by name, whether a loading screen is up, and an open message box with its title, text and buttons (labels and values), read from the interface manager and the message menu's tiles. tiles: a menu's live UI tile tree: each tile's path, class (TileRect, TileImage, TileText, ...) and trait values (_x, _y, _visible, _string, user traits...) named with the game's own trait table; path filters by a substring of the tile path; traits keeps only those trait names. bindings path: what drives and reads its traits. For debugging UI mods. fnv_ui_do acts on menus.
 
 **Actions:**
 
 - `state` (default): Interface mode, the menu stack, visible menus and an open message box.
 - `tiles`: A menu's live tile tree with trait values.
+- `bindings`: What drives a tile's traits, what reads them, and running fades.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `action` | string | `state`, `tiles` | `"state"` | state (default) reads the menus; tiles reads one menu's live tile tree. |
+| `action` | string | `state`, `tiles`, `bindings` | `"state"` | state (default) reads the menus; tiles reads one menu's live tile tree; bindings explains one tile's traits. |
 | `menu` | string | up to 40 characters | `"hud"` | tiles: hud, dialog, inventory, pipboy menus by name, a menu id 1001..1084, or root |
-| `path` | string | up to 200 characters |  | For action=tiles: keep only tiles whose path contains this text. |
+| `path` | string | up to 200 characters |  | For tiles: keep only tiles whose path contains this text. For bindings: the tile (its path or the end of it). |
 | `depth` | integer | 0 to 30 | `8` | For action=tiles: how deep to read the tile tree. Default 8. |
 | `max_tiles` | integer | 1 to 3000 | `400` | For action=tiles: maximum number of tiles returned. Default 400. |
-| `traits` | string[] | each: up to 60 characters |  | For action=tiles: keep only these trait names, such as _x or _visible. |
+| `traits` | string[] | each: up to 60 characters |  | For tiles and bindings: keep only these trait names, such as _x or _visible. |
 
 Example:
 
@@ -906,22 +935,27 @@ Example:
 
 **Kind:** act · **Toolset:** game
 
-Render controls that still work in retail. toggle name=<wireframe, sky, grass, trees, leaves, lod, menus, borders, primitives (trigger and activator volumes drawn), collision, test_light, motion_blur, eof_imagespace, debug_text> [arg]: the game's own console toggle, with its flag before and after; run it again to undo. imagespace name=<IMAD form> [remove]: apply or remove an image-space modifier. shaders: RefreshShaders. lights [ref]: the scene lights with their positions, nearest to ref first.
+Render controls that still work in retail. toggle name=<wireframe, sky, grass, trees, leaves, lod, menus, borders, primitives (trigger and activator volumes drawn), collision, test_light, motion_blur, eof_imagespace, debug_text, navmesh, pathing_info, obstacles> [arg]: the game's console toggle, flag before and after; run again to undo. imagespace name=<IMAD form> [remove]: apply or remove an image-space modifier. shaders: RefreshShaders. lights [ref]: the scene lights with their positions, nearest to ref first. sky, imagespace_state, lighting [ref, offset]: weather, image-space and light state.
 
 **Actions:**
 
-- `toggle`: A console render toggle (wireframe, collision, sky...); run it again to undo.
+- `toggle`: A console render toggle (wireframe, collision, sky, navmesh, pathing_info...); run it again to undo.
 - `imagespace`: Apply or remove an image-space modifier.
 - `shaders`: Reload the shaders.
 - `lights`: The scene lights, nearest first.
+- `sky`: Current and previous weather, the blend, the climate and region weather lists.
+- `imagespace_state`: Live image-space modifiers with strength, and the active image-space effects.
+- `lighting`: Shadow casters, the lights on a reference, fog, and the light value at it.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `action` | string | `toggle`, `imagespace`, `shaders`, `lights` | required | toggle (a console render toggle), imagespace (apply or remove a modifier), shaders (reload shaders) or lights (list scene lights). |
-| `name` | string | up to 80 characters |  | For toggle: wireframe, sky, grass, trees, leaves, lod, menus, borders, primitives, collision, test_light, motion_blur, eof_imagespace or debug_text. For imagespace: the IMAD form. |
+| `action` | string | `toggle`, `imagespace`, `shaders`, `lights`, `sky`, `imagespace_state`, `lighting` | required | toggle (a console render toggle), imagespace (apply or remove a modifier), shaders (reload shaders), lights, sky, imagespace_state or lighting. |
+| `name` | string | up to 80 characters |  | For toggle: wireframe, sky, grass, trees, leaves, lod, menus, borders, primitives, collision, test_light, motion_blur, eof_imagespace, debug_text, navmesh, pathing_info or obstacles. For imagespace: the IMAD form. |
 | `arg` | string | up to 40 characters |  | For toggle: an extra argument passed to the console command, when it takes one. |
 | `remove` | boolean |  | `false` | For imagespace: if true, remove the modifier instead of applying it. Default false. |
 | `ref` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `allow_unproven` | boolean |  | `false` | toggle obstacles: allow its unproven calls; lighting: also run CalculateLightingAtPoint (decomp name) at ref. |
+| `offset` | integer | 0 or more | `0` | lighting: lights to skip (pages of 64). |
 
 Example:
 
@@ -1153,13 +1187,21 @@ Example:
 
 ### fnv_effects
 
-**Kind:** read · **Toolset:** game
+**Kind:** act · **Toolset:** game
 
-Active effects on an actor: the spell/ingestible/ability, the base effect, the source item (armor, weapon), magnitude, duration, elapsed time, the actor value affected, and active/applied flags.
+Active effects on an actor. list (default) ref: source (spell, item), base effect, magnitude, duration, elapsed, actor value, flags. log (hooks AddActiveEffect, StackActiveEffect): each attempt, added, stacked or refused, and why.
+
+**Actions:**
+
+- `list` (default): Active effects of an actor.
+- `log`: Each attempt to apply an effect: added, stacked or refused, and why.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `ref` | string | up to 200 characters | required | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `ref` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `action` | string | `list`, `log` | `"list"` | list (default) or log. |
+| `mode` | string | `start`, `read`, `stop` | `"read"` | For log: start (observe-only hooks), read (default) or stop. start ref: that target only. |
+| `limit` | integer | 1 to 500 | `50` | For log: most attempts returned. |
 
 Example:
 
@@ -1249,11 +1291,14 @@ Example:
 
 **Kind:** read · **Toolset:** game
 
-A form as it is in memory now versus its winning plugin record: name, value, weight, health, damage, script (from the decomp's component layouts), global values and quest data. Lists the fields that differ, meaning scripts, console commands or the engine changed them at runtime.
+A form as it is in memory now versus its winning plugin record: name, value, weight, health, damage, script (from the decomp's component layouts), global values and quest data. Lists the fields that differ, meaning scripts, console commands or the engine changed them at runtime. plugin: every record of it, worst first.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `form` | string | up to 200 characters | required | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `form` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `plugin` | string | up to 200 characters |  | Instead of form: every record of this plugin, worst first. |
+| `limit` | integer | 1 to 500 | `50` | For plugin: rows per page. Default 50. |
+| `offset` | integer | 0 or more | `0` | For plugin: rows to skip. |
 
 Example:
 
@@ -1265,15 +1310,26 @@ Example:
 
 **Kind:** act · **Toolset:** game
 
-Events the engine companion recorded after sequence number `since`: game loads, saves, new game, exit to menu, script errors (with message). subscribe=[onactivate, onhit, ondeath, onadd, onload, ...] also records those xNVSE events in the game (frame, the reference, the event's first argument words); sink_since=N returns them after N (ref filters by form id); unsubscribe=[names] or ["all"].
+read: companion events after sequence number `since` (loads, saves, new game, exit to menu, script errors); subscribe=[onactivate, onhit, ondeath, ...] records those xNVSE events (sink_since=N reads them, unsubscribe=[names] or ["all"]). timeline: the always-on recorder from fnv_session start (stage sets with the script, quests, activation, packages, combat, death, cells, dialogue) from frame `since`, with its overhead; timeline_start and timeline_stop turn it on and off.
+
+**Actions:**
+
+- `read` (default): Loads, saves and script errors the companion kept, and subscribed xNVSE events.
+- `timeline`: The always-on recorder: stages (with the script), quests, activation, AI, combat, cells.
+- `timeline_start`: Turn the timeline hooks on (fnv_session start does it).
+- `timeline_stop`: Turn the timeline hooks off.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `since` | integer | 0 or more | `0` | Return companion events (loads, saves, script errors) after this sequence number. Pass the next value of the previous answer; 0 (default) returns all kept events. |
+| `action` | string | `read`, `timeline`, `timeline_start`, `timeline_stop` | `"read"` | read (default), timeline, timeline_start or timeline_stop. |
+| `since` | integer | 0 or more | `0` | Return companion events (loads, saves, script errors) after this sequence number. Pass the next value of the previous answer; 0 (default) returns all kept events. timeline: the first frame. |
 | `subscribe` | string[] | each: up to 40 characters |  | xNVSE event names to start recording in the game, such as onactivate, onhit, ondeath, onadd, onload. |
 | `unsubscribe` | string[] | each: up to 40 characters |  | Event names to stop recording, or ["all"]. |
 | `sink_since` | integer | 0 or more |  | Return recorded game events (from subscribe) after this sequence number. Omitted with no subscribe returns none. |
-| `ref` | string | up to 10 characters |  | With sink_since: keep only events about this reference, as a form id such as 0x0001F00D. |
+| `ref` | string | up to 80 characters |  | With sink_since or timeline: only events naming this form id (timeline: or EditorID). |
+| `quest` | string | up to 80 characters |  | timeline: only this quest (form id or EditorID). |
+| `kinds` | string[] | each: up to 20 characters |  | timeline*: kinds such as stage, activate, death; package, combat_* opt-in. |
+| `limit` | integer | 1 to 500 | `100` | timeline: most rows. Default 100. |
 
 Example:
 
@@ -1568,7 +1624,7 @@ Example:
 
 **Kind:** act · **Toolset:** game
 
-Named test saves in the dev profile, kept apart from other saves by the prefix fnvmcp_test_: save the current game, load one (waits until gameplay), list or delete them. Tests start from one with start: {test_save: name}.
+Named test saves in the dev profile, kept apart from other saves by the prefix fnvmcp_test_: save the current game, load one (waits until gameplay), list or delete them. Tests start from one with start: {test_save: name}. gate: which GetSavingAllowed condition refuses a save now.
 
 **Actions:**
 
@@ -1576,11 +1632,12 @@ Named test saves in the dev profile, kept apart from other saves by the prefix f
 - `load`: Load a test save and wait until gameplay.
 - `list` (default): The test saves.
 - `delete`: Delete a test save.
+- `gate`: Which GetSavingAllowed condition refuses a save now.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `action` | string | `save`, `load`, `list`, `delete` | `"list"` | list (default), save (the current game), load (waits until gameplay) or delete. |
-| `name` | string | pattern `^[A-Za-z0-9_\-]{1,60}$` |  | For save, load and delete: the test save name (letters, digits, _ and -); the file gets the prefix fnvmcp_test_. |
+| `action` | string | `save`, `load`, `list`, `delete`, `gate` | `"list"` | list (default), save (the current game), load (waits until gameplay), delete or gate. |
+| `name` | string | pattern `^[A-Za-z0-9_\-]{1,60}$` |  | For save, load and delete: the test save name; the file gets the prefix fnvmcp_test_. |
 | `timeout_seconds` | integer | 20 to 600 | `180` | For load: seconds to wait for gameplay, 20 to 600. Default 180. |
 
 Example:
@@ -1593,15 +1650,16 @@ Example:
 
 **Kind:** read · **Toolset:** game
 
-Block inside the game until one condition holds, in one request: frames=N (N frames pass), seconds=S with clock game (game seconds, scaled by the time multiplier) or real (wall seconds at the current frame rate), predicate=TEXT (a compiled condition, for example "frame >= 500" or "[0x011DEA0C]:u8 == 1"), or loaded (the game has finished loading and is simulating: loading flag and menu mode clear, the frame delta above 0, two frames run, and the player has a parent cell). Exactly one condition. The wait runs frames even while the gate is held or open; if the gate was open before, it is opened again at the stop. timeout is in real seconds; max_frames caps a predicate wait.
+Block inside the game until one condition holds, in one request: frames=N (N frames pass), seconds=S with clock game (scaled by the time multiplier) or real, predicate=TEXT (a compiled condition, such as "frame >= 500" or "[0x011DEA0C]:u8 == 1"), loaded (loading flag and menu mode clear, two frames run, the player in a cell) or settled (IO idle, no loading in each of frames=k frames (30), loaded cells attached, no reference gaining 3D; a timeout says what was busy). One condition. Frames run even while the gate is held; an open gate is opened again. timeout is in real seconds; max_frames caps a predicate wait.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `frames` | integer | 1 to 10000 |  | Wait until this many frames have passed. Give exactly one condition. |
-| `seconds` | number | above 0, up to 600 |  | Wait this many seconds, measured by the clock choice. Give exactly one condition. |
+| `frames` | integer | 1 to 10000 |  | Frames to wait; with settled, the quiet window (default 30). |
+| `seconds` | number | above 0, up to 600 |  | Seconds to wait, by the clock choice. |
 | `clock` | string | `game`, `real` | `"game"` | For seconds: game (default) counts game seconds scaled by the time multiplier, real counts wall-clock seconds. |
 | `predicate` | string | up to 2000 characters |  | Wait until this condition text is true, such as frame >= 500 or [0x011DEA0C]:u8 == 1. Examples: frame >= 500; [0x011DEA0C]:u8 == 1; [[0x011DEA3C]+0x24]:f32 > 0 and frame >= 100 |
 | `loaded` | boolean |  | `false` | If true, wait until the game has finished loading and is simulating. Default false. |
+| `settled` | boolean |  | `false` | If true, wait until loading has really finished. |
 | `timeout` | integer | 1 to 600 | `60` | Real seconds to wait before giving up. Default 60. |
 | `max_frames` | integer | 1 to 10000 | `3600` | Upper limit on frames run during a predicate wait. Default 3600. |
 
@@ -1654,11 +1712,20 @@ Example:
 
 **Kind:** act · **Toolset:** game
 
-The game's random number generator (one Mersenne Twister for leveled lists, VATS, combat, AI, lockpicks, GetRandomPercent): without seed its state; with seed it is seeded like MersenneTwister::Seed, so rolls in the same request repeat exactly (later frames keep drawing numbers).
+The game's random number generator (one Mersenne Twister for leveled lists, VATS, combat, AI, lockpicks, GetRandomPercent). state reads it; seed seeds it like MersenneTwister::Seed (rolls in the same request repeat; later frames keep drawing); draws counts the draws of some frames by the function that asked.
+
+**Actions:**
+
+- `state` (default): The generator's index and last value.
+- `seed`: Seed it like MersenneTwister::Seed.
+- `draws`: Count the draws of N frames by the function that asked.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
+| `action` | string | `state`, `seed`, `draws` | `"state"` | state (default), seed or draws. |
 | `seed` | integer | 0 to 4294967295 |  | Seed the game's random generator with this number (0 to 4294967295). Needs full control. Omitted only reads its state. |
+| `frames` | integer | 1 to 10000 |  | draws: frames to count (default 60). |
+| `seconds` | number | above 0, up to 120 |  | draws: real seconds to count instead. |
 
 Example:
 
@@ -1670,7 +1737,7 @@ Example:
 
 **Kind:** control · **Toolset:** game
 
-Record input frame by frame and play it again. record name [seed]: save the game as the start, seed the random number generator, and keep every input job sent through the bridge (fnv_input, fnv_play, fnv_test steps) with its frame. stop: write the replay. play name [load]: load the start save, seed again, and step the frame gate to each job's frame; the game is left held at the end (fnv_time release). list: saved replays.
+Record input frame by frame and play it again. record name [seed]: save the start, seed the random numbers, keep every input job sent through the bridge (fnv_input, fnv_play, fnv_test steps) with its frame. stop: write it. play name [load]: load the start, seed again, step the frame gate to each job's frame; the game is left held (fnv_time release). list: saved replays. verify: play twice (or once, against a kept run) and name the first frame, field and entity that differ, with that frame's draws by caller.
 
 **Actions:**
 
@@ -1678,13 +1745,15 @@ Record input frame by frame and play it again. record name [seed]: save the game
 - `stop`: Write the replay.
 - `play`: Load the start save and play the input again at the same frames.
 - `list`: Saved replays.
+- `verify`: Play with a run fingerprint and name the first frame, field and entity that differ.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `action` | string | `record`, `stop`, `play`, `list` | required | record (start recording input), stop (write the replay), play (replay one) or list (saved replays). |
+| `action` | string | `record`, `stop`, `play`, `list`, `verify` | required | record (start recording input), stop (write the replay), play (replay one), list (saved replays) or verify (play with a fingerprint and compare). |
 | `name` | string | up to 60 characters |  | For record and play: the replay name. |
 | `seed` | integer | 0 to 4294967295 |  | For record: the random seed set at the start (0 to 4294967295). Default 20261111; play uses the recorded seed. |
 | `load` | boolean |  | `true` | For play: if true (default), load the recorded start save first. |
+| `against` | string | up to 60 characters |  | verify: a kept run (record, play1...) to compare one play with. |
 
 Example:
 
@@ -1718,16 +1787,24 @@ Example:
 
 **Kind:** read · **Toolset:** game
 
-Read a .fos save the way the game's save code writes it: header (name, level, location, play time), plugin list, player location, every global variable, and the changed-form table, each form with its change flags by name (moved, inventory, stages...). Reference positions and quest bodies (stages done, log dates, objectives, script variables) are decoded. Filter by record types (QUST, ACHR, REFR...) or form ids. screenshot=true writes the save's thumbnail as PNG.
+Read a .fos save as the game's save code writes it: header, plugins, player location, globals, and the changed forms with their change flags by name; ref positions and quest bodies (stages, log dates, objectives, script variables) decoded. Filter by record types or form ids; screenshot=true writes the thumbnail. check: is the save safe with the plugins now (script variables shifted, dropped or retyped, missing plugins or records). baseline: record its script tables now, right after saving.
+
+**Actions:**
+
+- `inspect` (default): Decode a save: header, plugins, globals and changed forms.
+- `check`: Is the save safe with the plugins and scripts now (variables shifted by index).
+- `baseline`: Record the save's script variable tables, right after saving, for check.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
 | `save` | string | up to 1000 characters | required | Save file: full path, file name in the dev profile saves folder, name without .fos, or a test-save name |
-| `types` | string[] | each: pattern `^[A-Za-z_]{4}$` |  | Record types to keep in the changed-form table, as four-letter codes such as QUST, ACHR, REFR. Null shows all types. |
-| `forms` | string[] | each: pattern `^(0x)?[0-9A-Fa-f]{1,8}$` |  | Form ids to keep (hex, optional 0x prefix, up to 8 digits). Null shows every changed form. |
-| `limit` | integer | 1 to 500 | `100` | Maximum number of changed forms returned per page. |
-| `offset` | integer | 0 to 100000 | `0` | Number of changed forms to skip, for paging through the table. |
-| `screenshot` | boolean |  | `false` | If true, also write the save's thumbnail image as a PNG file. Default false. |
+| `action` | string | `inspect`, `check`, `baseline` | `"inspect"` | inspect (default), check or baseline. |
+| `types` | string[] | each: pattern `^[A-Za-z_]{4}$` |  | Changed-form record types to keep (QUST, ACHR, REFR...). Null: all. |
+| `forms` | string[] | each: pattern `^(0x)?[0-9A-Fa-f]{1,8}$` |  | Form ids to keep (hex). Null: all. |
+| `limit` | integer | 1 to 500 | `100` | Changed forms per page. |
+| `offset` | integer | 0 to 100000 | `0` | Changed forms to skip. |
+| `screenshot` | boolean |  | `false` | If true, write the save's thumbnail as a PNG. |
+| `plugin` | string | up to 200 characters |  | For check: only this plugin. |
 
 Example:
 
@@ -1924,14 +2001,20 @@ Example:
 
 **Kind:** read · **Toolset:** game
 
-Running script instances: with `of`, the quest's or ref's script instance and variables (plus an actor's effect scripts); without, every running quest script (the quests TES::RunScripts runs each frame) and the object scripts on refs in the loaded cells, with instance counts per script (many instances of one script point at spawned refs that are never deleted). scriptsRunning=false means the game runs no scripts at all. script filters by script form id or quest name.
+Running script instances: with `of`, the quest's or ref's instance and variables (and an actor's effect scripts); without, every running quest script and the object scripts on refs in the loaded cells, with counts per script (many of one: spawned refs never deleted). scriptsRunning=false: no script runs at all. script filters by script form id or quest name. why of=<quest, ref or script>: the first engine gate that stops it.
+
+**Actions:**
+
+- `list` (default): Running quest and object script instances with variables.
+- `why`: The first engine gate that keeps a quest, ref or script from running.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
+| `action` | string | `list`, `why` | `"list"` | list (default) or why. |
 | `of` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
-| `script` | string | up to 200 characters |  | Without of: keep only instances of this script (form id) or quest name. |
-| `include_variables` | boolean |  | `true` | If true (default), include each instance's variables with their values. |
-| `limit` | integer | 1 to 300 | `60` | Maximum number of instances returned, 1 to 300. Default 60. |
+| `script` | string | up to 200 characters |  | Without of: only this script (form id) or quest name. |
+| `include_variables` | boolean |  | `true` | If true (default), each instance's variables. |
+| `limit` | integer | 1 to 300 | `60` | Most instances returned. Default 60. |
 
 Example:
 
@@ -2338,11 +2421,19 @@ Example:
 
 **Kind:** read · **Toolset:** game
 
-What an actor's AI is doing: current package (form, type, procedure), process level, combat target, detection both ways, dead/unconscious/sitting/sleeping/knocked state, teammate, AI values.
+What an actor's AI is doing. state (default) ref: package (form, type, procedure), process level, combat target, detection both ways, life and pose state, teammate, AI values. barks: bark queue, teammates. census: actors per process list; ref: its list.
+
+**Actions:**
+
+- `state` (default): What an actor is doing: package, process, combat target, detection.
+- `barks`: The follower bark queue and teammates.
+- `census`: Which actor is in which process list.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `ref` | string | up to 200 characters | required | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `ref` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `action` | string | `state`, `barks`, `census` | `"state"` | state (default), barks or census. |
+| `limit` | integer | 1 to 500 | `100` | For census: rows per page. |
 
 Example:
 
@@ -2352,13 +2443,22 @@ Example:
 
 ### fnv_combat
 
-**Kind:** read · **Toolset:** game
+**Kind:** act · **Toolset:** game
 
-An actor's combat state from its combat controller: target, current procedure (attack ranged/melee, cover, search, flee...), current action, weapon, combat style, and the combat group's targets (last known position, attackers) and members.
+An actor's combat controller (state, default): target, procedure, action, weapon, style, the group's targets and members. plan (hooks ExpandNode): nodes searched, dead ends, costs. threat: threat map, reserved cover, group strategy.
+
+**Actions:**
+
+- `state` (default): An actor's combat controller.
+- `plan`: What the combat planner searched: nodes, dead ends, costs.
+- `threat`: Threat map, reserved cover and the strategy of each group.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `actor` | string | up to 200 characters | required | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `actor` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `action` | string | `state`, `plan`, `threat` | `"state"` | state (default), plan or threat. |
+| `mode` | string | `start`, `read`, `stop` | `"read"` | For plan: start (observe-only hooks), read (default) or stop. |
+| `limit` | integer | 1 to 500 | `50` | For plan and threat: rows per page. |
 
 Example:
 
@@ -2388,12 +2488,19 @@ Example:
 
 **Kind:** read · **Toolset:** game
 
-How two actors relate and why: hostile or not (the engine's IsHostileTo, the check behind GetShouldAttack), the faction fight reaction (neutral/enemy/ally/friend), the faction pair that decides it, disposition, crime anger, teammates, aggression and the rule branch that decided hostility.
+How two actors relate and why. relation (default) actor [other]: hostile or not (IsHostileTo, behind GetShouldAttack), fight reaction and the faction pair behind it, disposition, crime anger, teammates, aggression, the deciding rule branch. crimes [actor]: criminal, witnesses, reported, guards.
+
+**Actions:**
+
+- `relation` (default): How two actors relate and the rule that decides hostility.
+- `crimes`: The crimes on record: witnesses, reported, guards responding.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `actor` | string | up to 200 characters | required | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `actor` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
 | `other` | string | up to 200 characters | `"player"` | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `action` | string | `relation`, `crimes` | `"relation"` | relation (default) or crimes. |
+| `limit` | integer | 1 to 500 | `50` | For crimes: rows per page. |
 
 Example:
 
@@ -2403,18 +2510,47 @@ Example:
 
 ### fnv_pathing
 
-**Kind:** read · **Toolset:** game
+**Kind:** act · **Toolset:** game
 
-The path an actor is following and why it fails: mover state (building, moving, failed), the pathing request (start and goal with their navmesh triangle, door rules), the solution's path points, the path handler's state (waiting, blocked, avoidance failed) and the reasons found.
+actor: an actor's path and why it fails. navmesh [position|ref]: the triangle under a point, edges, doors, cover, avoid nodes; ref a cell: its navmeshes. scan: stuck actors nearby. door ref: why actors avoid it. virtual actor: walk or teleport when unloaded. obstacles [ref, a cell or an object]: what cuts the navmesh. goto: NPC walks to `to`/position. record (or record_start/read/stop): path goals and builds. route: doors from the player to `to`. compare: goto vs walked path. queue: build times.
+
+**Actions:**
+
+- `actor` (default): One actor's path: mover state, request, points, handler, reasons it fails.
+- `navmesh`: The navmesh triangle under a point or ref, or the navmeshes of a cell.
+- `scan`: Stuck actors nearby and pairs blocking each other.
+- `door`: Why actors will not use a door.
+- `virtual`: Will an unloaded actor walk or teleport.
+- `obstacles`: Placed objects cutting the navmesh.
+- `goto`: Make an NPC walk to a reference or point with the engine SetPathfindingGoal.
+- `record`: Every path goal and build for a few seconds: who, where, how long, failed or not.
+- `record_start`: Start recording path goals and builds; the hooks stay until record_stop.
+- `record_read`: The goals and builds recorded since the last read.
+- `record_stop`: Remove the recording hooks and return what was not read yet.
+- `route`: The door chain from the player to a reference and the segment that breaks.
+- `compare`: Send an NPC, sample where it walks and compare with the expected path.
+- `queue`: A histogram of path build times (why NPCs wait before they move).
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `actor` | string | up to 200 characters | required | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `action` | string | `actor`, `navmesh`, `scan`, `door`, `virtual`, `obstacles`, `goto`, `record`, `record_start`, `record_read`, `record_stop`, `route`, `compare`, `queue` | `"actor"` | actor (default), navmesh, scan, door, virtual, obstacles, goto, record*, route, compare or queue. |
+| `actor` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `ref` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `wait` | number | 0 to 5 | `1.0` | scan: seconds between two position samples. |
+| `to` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
+| `seconds` | number | above 0, up to 60 |  | Watch window (goto 1, record 5, compare 10); queue without it reads record_start. |
+| `expected` | number[3][] |  |  | compare: path to expect; default the engine one. |
+| `tolerance` | number | above 0, up to 100000 |  | compare: allowed deviation (128). |
+| `position` | number[3] |  |  | [x, y, z] in game units |
+| `radius` | number | 0 to 100000 |  | navmesh: cover and avoid nodes within (512); scan: actors within (2000); goto, compare: arrival radius, 0 = package default. |
+| `limit` | integer | 1 to 500 | `50` | Rows per page. |
+| `offset` | integer | 0 or more | `0` | Rows to skip. |
+| `allow_unproven` | boolean |  | `false` | obstacles ref: also read the obstacle manager; record, compare, queue: also hook BuildPath (unproven). |
 
 Example:
 
 ```json
-{"tool": "fnv_pathing", "arguments": {"actor": "GSSunnySmilesREF"}}
+{"tool": "fnv_pathing", "arguments": {"action": "actor", "actor": "GSSunnySmilesREF"}}
 ```
 
 ### fnv_damage_log
@@ -2444,13 +2580,19 @@ Example:
 
 **Kind:** read · **Toolset:** game
 
-VATS hit chance for every target and limb VATS offers now (or a given target), computed with the game's CombatFormulas::GetVATSChanceToHit and the perk layer, with the percent the menu shows next to what it stored. terms explains the gun formula: spread cone at the distance, target area, visibility, limb to-hit and the settings involved. Without VATS open, pass target (and limb) to compute as if fully visible.
+VATS hit chance for every target and limb VATS offers now (or a given target), computed with the game's CombatFormulas::GetVATSChanceToHit and the perk layer, with the percent the menu shows next to what it stored. Without VATS open, pass target (and limb) to compute as if fully visible. queue: VATS mode and command queue.
+
+**Actions:**
+
+- `odds` (default): VATS hit chance per target and limb.
+- `queue`: The VATS mode and command queue.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
 | `target` | string | up to 200 characters |  | player, crosshair, form id (0x14), Plugin.esp:LOCALID or EditorID |
 | `limb` | integer | -1 to 14 |  | Only this body part: -1 whole body, 0 torso, 1 and 2 head, 3 to 6 arms, 7 to 12 legs, 13 brain, 14 weapon. Omitted gives all. |
 | `include_terms` | boolean |  | `true` | If true (default), explain the gun formula term by term (spread, target area, visibility, settings). |
+| `action` | string | `odds`, `queue` | `"odds"` | odds (default) or queue. |
 
 Example:
 
@@ -2490,7 +2632,7 @@ Example:
 
 **Kind:** act · **Toolset:** game
 
-Game systems. formulas: the catalog (skill value, XP for a level, walk and run speed, item value by condition, force-lock chance). formula name args: call it (or any engine function by name) with those inputs, guarded. sweep name args index start stop [steps]: one argument over a range. progression: level, XP, the XP the next level needs. needs: hardcore values and radiation. perk name=<PERK>: can the player take it now, and the requirement or condition that fails. barter args=[items] [name=vendor]: buy and sell price of each item as the barter menu computes them (skill multipliers, perks on the buy price). zone name=<ECZN>: the level the zone uses now, its minimum and maximum. crime: karma (New Vegas keeps no bounty).
+Game systems. formulas: the catalog (skill value, XP for a level, walk and run speed, item value by condition, force-lock chance). formula name args: call it (or any engine function by name) with those inputs, guarded. sweep name args index start stop [steps]: one argument over a range. progression: level, XP, the XP the next level needs. needs: hardcore values and radiation. perk name=<PERK>: can the player take it now, and the requirement or condition that fails. barter args=[items] [name=vendor]: buy and sell price of each item as the barter menu computes them. zone name=<ECZN>: its level now, minimum and maximum. crime: karma (New Vegas keeps no bounty). reputation, challenges, stats [name]: fame/infamy, challenge progress, misc stats.
 
 **Actions:**
 
@@ -2503,16 +2645,20 @@ Game systems. formulas: the catalog (skill value, XP for a level, walk and run s
 - `barter`: Buy and sell prices of items as the barter menu computes them.
 - `zone`: The level an encounter zone uses now.
 - `crime`: Karma (New Vegas keeps no bounty).
+- `reputation`: Fame, infamy and rank for every faction reputation.
+- `challenges`: Progress and completion of every challenge.
+- `stats`: The 43 misc stats (Stats menu, GetPCMiscStat).
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `action` | string | `formulas`, `formula`, `sweep`, `progression`, `needs`, `perk`, `barter`, `zone`, `crime` | required | Which game system to query: formulas (catalog), formula, sweep, progression, needs, perk, barter, zone or crime. |
+| `action` | string | `formulas`, `formula`, `sweep`, `progression`, `needs`, `perk`, `barter`, `zone`, `crime`, `reputation`, `challenges`, `stats` | required | Which game system to query. |
 | `name` | string | up to 200 characters |  | For formula and sweep: the formula or engine function name. For perk: the PERK. For zone: the ECZN. For barter: an optional vendor. |
 | `args` | any[] |  |  | For formula and sweep: the argument values to pass. For barter: the list of items to price. |
-| `index` | integer | 0 to 15 |  | For action=sweep: the zero-based position in args of the argument to vary over the range. |
-| `start` | number |  |  | For action=sweep: the first value of the swept argument. |
-| `stop` | number |  |  | For action=sweep: the last value of the swept argument. |
-| `steps` | integer | 1 to 100 | `10` | For action=sweep: number of values between start and stop. Default 10. |
+| `index` | integer | 0 to 15 |  | For sweep: the zero-based position in args of the argument to vary. |
+| `start` | number |  |  | For sweep: the first value. |
+| `stop` | number |  |  | For sweep: the last value. |
+| `steps` | integer | 1 to 100 | `10` | For sweep: number of values. Default 10. |
+| `limit` | integer | 1 to 500 | `100` | For reputation, challenges, stats: rows per page. |
 
 Example:
 
@@ -2560,13 +2706,13 @@ Example:
 
 **Kind:** control · **Toolset:** game
 
-The engine's own warnings, such as "Form (id) in file X has wrong type", missing files and script problems. They exist only when xNVSE's config has [Logging] EnableGameErrorLog=1; xNVSE then writes falloutnv_error.log (engine) and falloutnv_havok.log (Havok) in the game folder. status: is the setting on, the files, what to do next. enable: set it in xNVSE's config (a file in the MO2 overwrite folder or mod that the game reads; other lines stay); it takes effect at the next game start. read: lines since the mark (since=start: whole files; a number: from that line) with filters category (MASTERFILE, SCRIPTS, MODELS, TEXTURES, ANIMATION, AI, Audio, other), text, plugin, source; paged. summary: counts per category and plugin, and the most repeated messages with ids and numbers masked. clear: remember the end of the files as the mark (the game keeps the files open, so they are not emptied). The running game keeps both files locked (no reads): capture mode=start|stop|status hooks the engine's Warning function itself, and read and summary then show the warnings live, with the calling function (fnv_session start turns it on).
+The engine's own warnings, such as "Form (id) in file X has wrong type", missing files and script problems. They exist only when xNVSE's config has [Logging] EnableGameErrorLog=1; xNVSE then writes falloutnv_error.log (engine) and falloutnv_havok.log (Havok) in the game folder. status: is the setting on, the files, what to do next. enable: set it in xNVSE's config (MO2 overwrite folder or a mod; other lines stay), from the next start. read [preset=pathing]: lines since the mark (since=start: whole files; a number: from that line) with filters category (MASTERFILE, SCRIPTS, MODELS, TEXTURES, ANIMATION, AI, Audio, other), text, plugin, source; paged. summary: counts per category and plugin, and the most repeated messages with ids and numbers masked. clear: remember the end of the files as the mark (the game keeps the files open, so they are not emptied). The running game keeps both files locked (no reads): capture mode=start|stop|status hooks the engine's Warning function itself, and read and summary then show the warnings live, with the calling function (fnv_session start turns it on).
 
 **Actions:**
 
 - `status` (default): Is the warning log on, which files, and what to do next.
 - `enable`: Turn the warning log on in xNVSE's config (takes effect at the next start).
-- `read`: Warning lines since the mark, filtered and paged.
+- `read`: Warning lines since the mark, filtered and paged (preset=pathing: pathing and navmesh lines).
 - `summary`: Counts by category and plugin, and the most repeated messages.
 - `clear`: Set the mark at the end of the files.
 - `capture`: Hook the engine's warning function live (mode start, stop, status).
@@ -2580,10 +2726,11 @@ The engine's own warnings, such as "Form (id) in file X has wrong type", missing
 | `text` | string | up to 200 characters |  | For read: keep only warnings containing this text. |
 | `plugin` | string | up to 100 characters |  | For read: keep only warnings about this plugin. |
 | `source` | string | `engine`, `havok` |  | For read: keep only the engine log or the havok log. |
-| `limit` | integer | 1 to 500 | `100` | Maximum number of warning lines returned per page. Default 100. |
-| `offset` | integer | 0 or more | `0` | Number of lines to skip, for paging. |
+| `limit` | integer | 1 to 500 | `100` | Warning lines per page. |
+| `offset` | integer | 0 or more | `0` | Lines to skip. |
 | `brief` | boolean |  | `false` | If true, return a shorter result. |
-| `top` | integer | 1 to 100 | `10` | For action=summary: how many of the most repeated messages to list. Default 10. |
+| `top` | integer | 1 to 100 | `10` | For summary: how many of the most repeated messages to list. |
+| `preset` | string |  |  | pathing: only pathing warnings, with answers. |
 
 Example:
 

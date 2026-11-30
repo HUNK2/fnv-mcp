@@ -191,12 +191,29 @@ class Aliases:
 ALIASES = Aliases()
 
 
-def resolve_ref(live, ref, save_as=None, aliases=ALIASES):
+# TESForm type ids of placed references (REFR 58, ACHR 59, ACRE 60, then the placed projectile kinds), as
+# LiveService.REFERENCE_TYPES.
+REFERENCE_TYPES = range(58, 66)
+
+
+def resolve_ref(live, ref, save_as=None, aliases=ALIASES, reference=False):
     """One entry point for references: form id, Plugin.esp:LOCALID, EditorID, player or crosshair (all handled by
     LiveService.resolve) and `$name` saved earlier. save_as stores the resolved form id under that name.
-    `crosshair` is the existing live resolver's: no new engine code here."""
+    `crosshair` is the existing live resolver's: no new engine code here.
+
+    reference=True refuses anything that is not a placed reference (form type byte at +4), before any engine code
+    sees the pointer: a base form passed where the engine expects a TESObjectREFR* crashes the game, sometimes
+    later and away from the call (final review I1, I2)."""
     spec = aliases.get(ref.strip()) if isinstance(ref, str) and ref.strip().startswith('$') else ref
     resolved = live.resolve(spec)
+    if reference:
+        raw = live.reads([(resolved['ptr'] + 4, 1)])[0] if resolved.get('ptr') else None
+        form_type = raw[0] if raw else None
+        if form_type not in getattr(live, 'REFERENCE_TYPES', REFERENCE_TYPES):
+            raise ConvError('NOT_A_REFERENCE', '%s is a base form or not a placed reference (form type %s). Next: '
+                            'pass the placed reference: fnv_place returns it, fnv_refs_near base=%s lists them.'
+                            % (ref, form_type, resolved.get('formId')),
+                            {'formId': resolved.get('formId'), 'formType': form_type})
     if save_as:
         resolved = dict(resolved, savedAs=aliases.save(save_as, resolved.get('formId') or spec))
     return resolved

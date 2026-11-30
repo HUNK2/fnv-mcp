@@ -242,14 +242,18 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                                        'and a fault returns CALL_FAULTED instead of crashing. Default false.'},
  'fnv_engine_get': {'args': 'Arguments in order. A plain value is typed from the decomp signature; or give {type, '
                             'value} with type int, bool, float, double, ptr, ref or form.'},
- 'fnv_events': {'since': 'Return companion events (loads, saves, script errors) after this sequence number. Pass the '
-                         'next value of the previous answer; 0 (default) returns all kept events.',
+ 'fnv_events': {'action': 'read (default), timeline, timeline_start or timeline_stop.',
+                'since': 'Return companion events (loads, saves, script errors) after this sequence number. Pass the '
+                         'next value of the previous answer; 0 (default) returns all kept events. timeline: the first frame.',
+                'quest': 'timeline: only this quest (form id or EditorID).',
+                'kinds': 'timeline*: kinds such as stage, activate, death; package, combat_* opt-in.',
+                'limit': 'timeline: most rows. Default 100.',
                 'subscribe': 'xNVSE event names to start recording in the game, such as onactivate, onhit, ondeath, '
                              'onadd, onload.',
                 'unsubscribe': 'Event names to stop recording, or ["all"].',
                 'sink_since': 'Return recorded game events (from subscribe) after this sequence number. Omitted with '
                               'no subscribe returns none.',
-                'ref': 'With sink_since: keep only events about this reference, as a form id such as 0x0001F00D.'},
+                'ref': 'With sink_since or timeline: only events naming this form id (timeline: or EditorID).'},
  'fnv_field_watch': {'action': 'find snapshots an object before and after trigger lines and lists what changed; watch '
                                'sets a hardware watchpoint and reports each function that touched the address. Default '
                                'watch.',
@@ -278,20 +282,23 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
               'max_steps': 'Cap on the number of statements recorded; leave null for the default limit.',
               'args': 'For action=call: the arguments, as numbers, floats, or form / reference names for pointers.',
               'this': 'For action=call: the object for a thiscall, as a reference name or spec.'},
+ 'fnv_cell_grid': {'action': 'grid (default), reset or stream.',
+                   'force': 'For reset: mark the cell to reset (full control).',
+                   'limit': 'For stream: rows per page. Default 50.', 'offset': 'For stream: rows to skip.'},
  'fnv_form': {'action': "create makes an empty or cloned form; reload applies a rebuilt plugin's changed fields to "
                         "live forms; changes lists what this session made; bytes decodes a live form's record bytes; "
-                        'delete removes a form made this session.',
+                        'delete removes a form made this session; pending: its change flags.',
               'type': 'For create: the four-letter record type of the new empty form, such as STAT, MISC or ARMO.',
               'name': 'For create: the name to give the new form.',
-              'plugin': 'For reload: the plugin name or the path of the rebuilt plugin file to read changed records '
-                        'from.',
-              'records': 'For reload: optional list of records to restrict the reload to.',
-              'since': 'For changes: only report changes after this point in time (a number); leave null for '
-                       'everything this session.'},
+              'plugin': 'For reload: the plugin name or the rebuilt file\'s path.',
+              'records': 'For reload: only these records.',
+              'since': 'For changes: only changes after this time; null: the whole session.'},
  'fnv_form_edit': {'field': "Field path in the form's class layout, such as damage or data.value; nested fields are "
                             'joined with dots.',
                    'as_type': "Write the field as this type instead of the layout's: u8, i8, u16, i16, u32, i32, f32, "
                               'f64, ptr or bool.'},
+ 'fnv_form_live_diff': {'plugin': 'Instead of form: every record of this plugin, worst first.',
+                        'limit': 'For plugin: rows per page. Default 50.', 'offset': 'For plugin: rows to skip.'},
  'fnv_formid_live': {'plugin': 'The plugin file name, such as MyMod.esp (5 to 100 characters).'},
  'fnv_func': {'action': "find (default) searches functions; code shows one function's decomp source; callers and "
                         'callees walk the call graph; strings finds functions whose code contains the query text.',
@@ -390,11 +397,13 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                            'and refcount: seconds to record, above 0 up to 60, default 3.',
                 'top': 'Maximum rows in each ranked list, 1 to 200. Default 20.',
                 'pointer': 'For refcount: the address of the NiRefObject to watch, as 0x....'},
- 'fnv_menu': {'action': "state (default) reads the menus; tiles reads one menu's live tile tree.",
-              'path': 'For action=tiles: keep only tiles whose path contains this text.',
+ 'fnv_menu': {'action': "state (default) reads the menus; tiles reads one menu's live tile tree; bindings explains "
+                        "one tile's traits.",
+              'path': 'For tiles: keep only tiles whose path contains this text. For bindings: the tile (its path '
+                      'or the end of it).',
               'depth': 'For action=tiles: how deep to read the tile tree. Default 8.',
               'max_tiles': 'For action=tiles: maximum number of tiles returned. Default 400.',
-              'traits': 'For action=tiles: keep only these trait names, such as _x or _visible.'},
+              'traits': 'For tiles and bindings: keep only these trait names, such as _x or _visible.'},
  'fnv_move': {'cell': 'Name (editor ID) of the cell to move to. The player moves by coc; other refs also need a '
                       'position in that cell.',
               'timeout_seconds': 'How long to wait for the destination cell to load when the player changes cells, in '
@@ -478,6 +487,14 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                'expect': 'Hex bytes that must currently be at the address; the patch is refused if they differ.',
                'force': 'If true, patch even where another module already changed the bytes (compared with the clean '
                         'exe). Does not override companion hooks.'},
+ 'fnv_pathing': {'action': 'actor (default), navmesh, scan, door, virtual, obstacles, goto, record*, route, compare or queue.',
+                 'radius': 'navmesh: cover and avoid nodes within (512); scan: actors within (2000); goto, compare: arrival radius, 0 = package default.',
+                 'wait': 'scan: seconds between two position samples.',
+                 'seconds': 'Watch window (goto 1, record 5, compare 10); queue without it reads record_start.',
+                 'expected': 'compare: path to expect; default the engine one.',
+                 'tolerance': 'compare: allowed deviation (128).',
+                 'allow_unproven': 'obstacles ref: also read the obstacle manager; record, compare, queue: also hook BuildPath (unproven).',
+                 'limit': 'Rows per page.', 'offset': 'Rows to skip.'},
  'fnv_patch_map': {'include_bytes': 'If true, include the original and patched bytes of each patch. Default false.',
                    'limit': 'Maximum number of patches returned, 1 to 5000. Default 400.'},
  'fnv_perk_entries': {'action': 'start hooks the perk entry-point dispatcher, read lists recorded checks, stop removes '
@@ -502,14 +519,14 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                'distance': 'For ref views: camera distance from the reference in game units. Default is chosen from '
                            'its size.',
                'name': 'Optional file name prefix for the saved PNG files.'},
- 'fnv_physics': {'action': 'controller (actor state and fall), body (collision chain and velocity), set (velocity or '
-                           'impulse), triggers (record trigger events), projectiles (in flight), query (is a spot '
-                           'free), layers (collision layer names).',
+ 'fnv_physics': {'action': 'controller, body, set (velocity or impulse), triggers, projectiles, query (spot free), '
+                           'layers, collide (pair rule), world (Havok world), water (surface), ragdoll.',
+                 'allow_unproven': 'For action=collide: also run the rule in the engine (no proven name; needs engine_control full).',
                  'velocity': 'For action=set: [x, y, z] in game units per second (an actor: a push).',
                  'angular_velocity': 'For action=set: [x, y, z] in radians per second.',
                  'impulse': 'For action=set: [x, y, z], mass x units per second.',
                  'seconds': 'For action=triggers: how long to record trigger events, in seconds.',
-                 'position': 'For action=query: [x, y, z] in game units of the spot to test.',
+                 'position': 'For action=query or water: [x, y, z] in game units.',
                  'radius': 'For action=query: radius in game units around the position to test for free space.'},
  'fnv_place': {'action': 'at places a base form, array places several, nudge/rotate/scale change a placed ref, snap '
                          'drops it on the surface, check tests floating or sinking, list shows placements, remove '
@@ -585,9 +602,9 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
  'fnv_quest': {'action': 'state (default): stages, objectives and script variables; targets: where each objective '
                          'marker points and why one is missing.'},
  'fnv_raycast': {'layer': 'Which collision test to use: line_of_sight (default), path_pick or projectile.',
-                 'ground_at': 'Object with x and y in game units; instead of your ray, cast one straight down there and '
-                              'return the ground height (terrainHeight when it hits the landscape, onRef when an '
-                              'object is on top).'},
+                 'ground_at': 'Object {x, y[, z]}: instead of your ray, cast one straight down there for the ground '
+                              'height (terrainHeight on the landscape, onRef on an object). Indoors give z: the ray '
+                              'starts 100 over it.'},
  'fnv_record': {'action': 'show (default) decodes one record; find searches records; users lists what references a '
                           'record.',
                 'query': 'For action=find: EditorID or name substring, form id, or Plugin.esp:LOCALID.',
@@ -604,19 +621,27 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                    'base': 'Only references of this base form, as a form id such as 0x00015038.',
                    'limit': 'Maximum number of references returned, nearest first, 1 to 300. Default 50.'},
  'fnv_render': {'action': 'toggle (a console render toggle), imagespace (apply or remove a modifier), shaders (reload '
-                          'shaders) or lights (list scene lights).',
+                          'shaders), lights, sky, imagespace_state or lighting.',
                 'name': 'For toggle: wireframe, sky, grass, trees, leaves, lod, menus, borders, primitives, collision, '
-                        'test_light, motion_blur, eof_imagespace or debug_text. For imagespace: the IMAD form.',
+                        'test_light, motion_blur, eof_imagespace, debug_text, navmesh, pathing_info or obstacles. For '
+                        'imagespace: the IMAD form.',
                 'arg': 'For toggle: an extra argument passed to the console command, when it takes one.',
-                'remove': 'For imagespace: if true, remove the modifier instead of applying it. Default false.'},
- 'fnv_replay': {'action': 'record (start recording input), stop (write the replay), play (replay one) or list (saved '
-                          'replays).',
+                'remove': 'For imagespace: if true, remove the modifier instead of applying it. Default false.',
+                'allow_unproven': 'toggle obstacles: allow its unproven calls; lighting: also run '
+                                  'CalculateLightingAtPoint (decomp name) at ref.',
+                'offset': 'lighting: lights to skip (pages of 64).'},
+ 'fnv_replay': {'action': 'record (start recording input), stop (write the replay), play (replay one), list (saved '
+                          'replays) or verify (play with a fingerprint and compare).',
+                'against': 'verify: a kept run (record, play1...) to compare one play with.',
                 'name': 'For record and play: the replay name.',
                 'seed': 'For record: the random seed set at the start (0 to 4294967295). Default 20261111; play uses '
                         'the recorded seed.',
                 'load': 'For play: if true (default), load the recorded start save first.'},
- 'fnv_rng': {'seed': "Seed the game's random generator with this number (0 to 4294967295). Needs full control. Omitted "
-                     'only reads its state.'},
+ 'fnv_rng': {'action': 'state (default), seed or draws.',
+             'seed': "Seed the game's random generator with this number (0 to 4294967295). Needs full control. Omitted "
+                     'only reads its state.',
+             'frames': 'draws: frames to count (default 60).',
+             'seconds': 'draws: real seconds to count instead.'},
  'fnv_run_script': {'source': 'An xNVSE expression such as "player.GetAV Health * 2", or a script snippet of several '
                               'lines. Up to 20000 characters.'},
  'fnv_save_diff': {'types': 'Keep only changed forms of these record types, four-letter codes such as QUST or ACHR. '
@@ -624,13 +649,13 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                    'forms': 'Keep only these form ids (hex, optional 0x, up to 8 digits). Omitted shows every changed '
                             'form.',
                    'limit': 'Maximum number of changed forms returned, 1 to 1000. Default 200.'},
- 'fnv_save_inspect': {'types': 'Record types to keep in the changed-form table, as four-letter codes such as QUST, '
-                               'ACHR, REFR. Null shows all types.',
-                      'forms': 'Form ids to keep (hex, optional 0x prefix, up to 8 digits). Null shows every changed '
-                               'form.',
-                      'limit': 'Maximum number of changed forms returned per page.',
-                      'offset': 'Number of changed forms to skip, for paging through the table.',
-                      'screenshot': "If true, also write the save's thumbnail image as a PNG file. Default false."},
+ 'fnv_save_inspect': {'action': 'inspect (default), check or baseline.',
+                      'plugin': 'For check: only this plugin.',
+                      'types': 'Changed-form record types to keep (QUST, ACHR, REFR...). Null: all.',
+                      'forms': 'Form ids to keep (hex). Null: all.',
+                      'limit': 'Changed forms per page.',
+                      'offset': 'Changed forms to skip.',
+                      'screenshot': "If true, write the save's thumbnail as a PNG."},
  'fnv_screenshot': {'name': 'Name for the saved PNG file (letters, digits, _ and -). Default "screen".',
                     'max_width': 'The image is scaled down to at most this width in pixels, 320 to 3840. Default 1280.',
                     'method': "auto (default) tries the engine's own capture, then the window; engine or window forces "
@@ -669,10 +694,10 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
  'fnv_script_hot_swap': {'source': 'The new script source text to compile and swap in.',
                          'force': 'If true, swap even when existing variables would move or disappear (instances keep '
                                   'values by index). Default false refuses.'},
- 'fnv_script_instances': {'script': 'Without of: keep only instances of this script (form id) or quest name.',
-                          'include_variables': "If true (default), include each instance's variables with their "
-                                               'values.',
-                          'limit': 'Maximum number of instances returned, 1 to 300. Default 60.'},
+ 'fnv_script_instances': {'action': 'list (default) or why.',
+                          'script': 'Without of: only this script (form id) or quest name.',
+                          'include_variables': "If true (default), each instance's variables.",
+                          'limit': 'Most instances returned. Default 60.'},
  'fnv_script_lint': {'source': 'The script source text to check, starting with the scn line.',
                      'check_forms': 'If true (default), check that each EditorID exists in an active plugin and has '
                                     'the right record type.'},
@@ -750,15 +775,14 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                  'line': 'For action=where: the source line number in the given file to map to code addresses.',
                  'limit': 'Maximum number of rows returned.',
                  'offset': 'Number of rows to skip, for paging.'},
- 'fnv_systems': {'action': 'Which game system to query: formulas (catalog), formula, sweep, progression, needs, perk, '
-                           'barter, zone or crime.',
+ 'fnv_systems': {'action': 'Which game system to query.',
                  'name': 'For formula and sweep: the formula or engine function name. For perk: the PERK. For zone: '
                          'the ECZN. For barter: an optional vendor.',
                  'args': 'For formula and sweep: the argument values to pass. For barter: the list of items to price.',
-                 'index': 'For action=sweep: the zero-based position in args of the argument to vary over the range.',
-                 'start': 'For action=sweep: the first value of the swept argument.',
-                 'stop': 'For action=sweep: the last value of the swept argument.',
-                 'steps': 'For action=sweep: number of values between start and stop. Default 10.'},
+                 'index': 'For sweep: the zero-based position in args of the argument to vary.',
+                 'start': 'For sweep: the first value.',
+                 'stop': 'For sweep: the last value.',
+                 'steps': 'For sweep: number of values. Default 10.'},
  'fnv_test': {'action': 'run (default) runs one scenario file or inline yaml, run_all every scenario in a folder, '
                         'steps the steps given inline.',
               'path': 'For action=run: the scenario YAML file to run. A relative path is looked up in fnv.tests_dir, '
@@ -779,9 +803,8 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                         'another (values that differ with the same outcome are listed apart). Default 1.',
               'timeout_seconds': 'Time limit for the scenario run, in seconds. Default 240.',
               'relaunch_on_crash': 'When true (default), the game is relaunched if it crashes during the run.'},
- 'fnv_test_save': {'action': 'list (default), save (the current game), load (waits until gameplay) or delete.',
-                   'name': 'For save, load and delete: the test save name (letters, digits, _ and -); the file gets '
-                           'the prefix fnvmcp_test_.',
+ 'fnv_test_save': {'action': 'list (default), save (the current game), load (waits until gameplay), delete or gate.',
+                   'name': 'For save, load and delete: the test save name; the file gets the prefix fnvmcp_test_.',
                    'timeout_seconds': 'For load: seconds to wait for gameplay, 20 to 600. Default 180.'},
  'fnv_threads': {'action': 'list (default) shows every thread and spin lock; hang samples stacks to say where a frozen '
                            'game is stuck.',
@@ -837,12 +860,16 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                            'brain, 14 weapon. Omitted gives all.',
                    'include_terms': 'If true (default), explain the gun formula term by term (spread, target area, '
                                     'visibility, settings).'},
- 'fnv_wait_for': {'frames': 'Wait until this many frames have passed. Give exactly one condition.',
-                  'seconds': 'Wait this many seconds, measured by the clock choice. Give exactly one condition.',
+ 'fnv_visibility': {'action': 'check (default), fade or draw.',
+                    'frames': 'For draw: how many frames to watch, 1 to 600. Default 60.',
+                    'allow_unproven': 'For draw: also hook ShaderPassList::Add (decomp name).'},
+ 'fnv_wait_for': {'frames': 'Frames to wait; with settled, the quiet window (default 30).',
+                  'seconds': 'Seconds to wait, by the clock choice.',
                   'clock': 'For seconds: game (default) counts game seconds scaled by the time multiplier, real counts '
                            'wall-clock seconds.',
                   'predicate': 'Wait until this condition text is true, such as frame >= 500 or [0x011DEA0C]:u8 == 1.',
                   'loaded': 'If true, wait until the game has finished loading and is simulating. Default false.',
+                  'settled': 'If true, wait until loading has really finished.',
                   'timeout': 'Real seconds to wait before giving up. Default 60.',
                   'max_frames': 'Upper limit on frames run during a predicate wait. Default 3600.'},
  'fnv_warnings': {'action': "status checks the setting and files, enable turns the warning log on in xNVSE's config, "
@@ -857,10 +884,11 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                   'text': 'For read: keep only warnings containing this text.',
                   'plugin': 'For read: keep only warnings about this plugin.',
                   'source': 'For read: keep only the engine log or the havok log.',
-                  'limit': 'Maximum number of warning lines returned per page. Default 100.',
-                  'offset': 'Number of lines to skip, for paging.',
+                  'limit': 'Warning lines per page.',
+                  'offset': 'Lines to skip.',
                   'brief': 'If true, return a shorter result.',
-                  'top': 'For action=summary: how many of the most repeated messages to list. Default 10.'},
+                  'top': 'For summary: how many of the most repeated messages to list.',
+                  'preset': 'pathing: only pathing warnings, with answers.'},
  'fnv_watch': {'items': 'What to sample: expressions such as player.GetAV Health, or mappings like {eval, ref}, '
                         '{actor_value, ref}, {position: ref}, {mem, path}. With frames, memory-read predicate text, at '
                         'most 16.',
@@ -888,5 +916,17 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                     'strength': 'For action=imagespace: strength of the modifier. Default 1.',
                     'distance': 'For action=duplicate: distance in game units for placing the copy. Default 0.',
                     'count': 'For action=duplicate: how many copies to place, 1 to 20.'}}
+
+# tool build task 6 (gameplay AI)
+_MODE = 'start (observe-only hooks), read (default) or stop.'
+PARAM_DOCS['fnv_systems']['limit'] = 'For reputation, challenges, stats: rows per page.'
+PARAM_DOCS['fnv_vats_odds']['action'] = 'odds (default) or queue.'
+PARAM_DOCS['fnv_effects'] = {'action': 'list (default) or log.', 'mode': 'For log: ' + _MODE + ' start ref: that target only.',
+                             'limit': 'For log: most attempts returned.'}
+PARAM_DOCS['fnv_actor_ai'] = {'action': 'state (default), barks or census.',
+                              'limit': 'For census: rows per page.'}
+PARAM_DOCS['fnv_reaction'] = {'action': 'relation (default) or crimes.', 'limit': 'For crimes: rows per page.'}
+PARAM_DOCS['fnv_combat'] = {'action': 'state (default), plan or threat.', 'mode': 'For plan: ' + _MODE,
+                            'limit': 'For plan and threat: rows per page.'}
 
 PARAM_FIXES: dict[str, dict[str, tuple[str, str]]] = {}

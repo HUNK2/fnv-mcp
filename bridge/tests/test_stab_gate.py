@@ -50,6 +50,10 @@ MUTATING_CASES = {
     ('fnv_memory', 'refcount'): {'action': 'refcount', 'pointer': '0x01000000'},
     ('fnv_events', 'subscribe'): {'subscribe': ['onhit']},
     ('fnv_events', 'unsubscribe'): {'unsubscribe': ['all']},
+    ('fnv_events', 'timeline_start'): {'action': 'timeline_start'},
+    ('fnv_events', 'timeline_stop'): {'action': 'timeline_stop'},
+    ('fnv_rng', 'seed'): {'action': 'seed', 'seed': 5},
+    ('fnv_rng', 'draws'): {'action': 'draws', 'frames': 10},
     ('fnv_watch', '*'): {'items': ['player.x'], 'seconds': 0.1},   # expressions can change the game (W1)
     ('fnv_warnings', 'capture'): {'action': 'capture', 'mode': 'start'},    # hooks the engine's Warning (W3)
     ('fnv_window', 'release_mouse'): {'action': 'release_mouse'},           # writes game memory (W3)
@@ -70,6 +74,7 @@ MUTATING_CASES = {
     ('fnv_test', '*'): {'yaml': 'name: x\nsteps:\n  - wait: 1\n'},
     # TOOL-MERGE tier 1: merged tools list their changing actions; their reads are in READ_CASES
     ('fnv_time', 'calendar_set'): {'set_hour': 12},
+    ('fnv_cell_grid', 'reset_force'): {'action': 'reset', 'cell': '0x000031CE', 'force': True},  # plain reset reads
     ('fnv_time', 'pause'): {'action': 'pause'},
     ('fnv_time', 'resume'): {'action': 'resume'},
     ('fnv_time', 'force_resume'): {'action': 'force_resume'},
@@ -94,12 +99,28 @@ MUTATING_CASES = {
     ('fnv_replay', 'record'): {'action': 'record', 'name': 'x'},
     ('fnv_replay', 'stop'): {'action': 'stop'},
     ('fnv_replay', 'play'): {'action': 'play', 'name': 'x'},
+    ('fnv_replay', 'verify'): {'action': 'verify', 'name': 'x'},
     # hooks ApplyPerkModifiers and ApplyFunction until stop; evaluate hooks, calls, unhooks (round 4 M1)
     ('fnv_perk_entries', 'start'): {'action': 'start'},
     ('fnv_perk_entries', 'stop'): {'action': 'stop'},
     ('fnv_perk_entries', 'evaluate'): {'action': 'evaluate', 'entry_point': 9, 'value': 100},
+    ('fnv_visibility', 'draw'): {'action': 'draw', 'ref': 'player'},   # task 5: filtered draw hooks
     # hooks the detection formula and calls CalculateDetectionLevel for the call (round 4 Y3)
     ('fnv_detection', 'recompute'): {'observer': 'player', 'recompute': True},
+    # tool build task 6: observe-only hooks until mode=stop
+    ('fnv_effects', 'log'): {'action': 'log', 'mode': 'start'},
+    ('fnv_combat', 'plan'): {'action': 'plan', 'mode': 'start'},
+    # fnv_pathing act block (task 2): an engine call, hooks, a console command
+    ('fnv_pathing', 'goto'): {'action': 'goto', 'actor': 'player', 'position': [0, 0, 0]},
+    ('fnv_pathing', 'record'): {'action': 'record'},
+    ('fnv_pathing', 'record_start'): {'action': 'record_start'},
+    ('fnv_pathing', 'record_read'): {'action': 'record_read'},
+    ('fnv_pathing', 'record_stop'): {'action': 'record_stop'},
+    ('fnv_pathing', 'route'): {'action': 'route', 'to': 'player'},
+    ('fnv_pathing', 'compare'): {'action': 'compare', 'actor': 'player', 'position': [0, 0, 0]},
+    ('fnv_pathing', 'queue'): {'action': 'queue'},
+    # final review I3: obstacles with ref and allow_unproven calls an unproven getter (plain obstacles reads)
+    ('fnv_pathing', 'obstacles_engine'): {'action': 'obstacles', 'ref': 'player', 'allow_unproven': True},
 }
 READ_CASES = {
     'fnv_probe': {'action': 'status'},
@@ -123,6 +144,9 @@ READ_CASES = {
     'fnv_perk_entries': {'action': 'read'},
     'fnv_engine_get': {'function': 'Actor::GetLevel', 'this': 'player'},   # pure getters only (round 4 H1)
     'fnv_detection': {'observer': 'player'},                               # stored records only (Y3)
+    'fnv_effects': {'ref': 'player'},
+    'fnv_combat': {'action': 'threat'},
+    'fnv_pathing': {'action': 'actor', 'actor': 'player'},
 }
 
 # Release plan Task 1.2 (audit B2): calls that put agent-chosen code or files into the game or its mod profile need

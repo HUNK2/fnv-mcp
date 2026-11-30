@@ -82,11 +82,22 @@ FIND_REF_FOR_3D = 0x0056F930       # TESObjectREFR::FindReferenceFor3D (proven),
 # TES::GetLandHeightAt 0x004572E0 is not used: live it gave one height per cell (ground_height casts a ray).
 LINE_OF_SIGHT = 0x0088B880         # Actor::LineOfSight (proven)
 CELL_GRID_X, CELL_GRID_Y = 0x00544C30, 0x00544C60
-PATH_STATES = {1: 'initializing', 2: 'moving', 3: 'moving while waiting', 4: 'waiting for updated path',
+PATH_STATES = {0: 'invalid (no path yet)', 1: 'initializing', 2: 'moving', 3: 'moving while waiting', 4: 'waiting for updated path',
                5: 'goal reached', 6: 'rotating without path', 7: 'rotating without path'}
 AVOID_STATES = {1: 'ok', 2: 'waiting', 3: 'repathing (building)', 4: 'repath ignore', 5: 'failed'}
 MOVER_STATES = {0: 'none', 1: 'building path', 3: 'path received', 4: 'moving', 5: 'done', 6: 'idle', 7: 'path failed',
                 8: 'keep'}
+# ---- task 1 (nt-path-read), R7: richer fnv_pathing reasons (fnv_facts.PATHING_FACTS) ----
+# PathingRequest::CreateRequestForType 0x006E2F80 (decomp): the type of each request class (1 and 8 are unnamed).
+REQUEST_TYPES = {'PathingRequest': (0, 'location'), 'PathingRequestClosePoint': (2, 'close point'),
+                 'PathingRequestFlee': (3, 'flee'), 'PathingRequestCoveredMove': (4, 'covered move'),
+                 'PathingRequestLOS': (5, 'line of sight'), 'PathingRequestOptimalLocation': (7, 'optimal location'),
+                 'PathingRequestHide': (None, 'hide')}
+DOOR_STATES = {0: 'idle', 1: 'waiting for the door to open', 2: 'refused'}   # DoorHandler::UpdateDoorState 0x009E20C0
+HANDLER_DOOR_STATE, HANDLER_DOOR, HANDLER_AVOID_DETECT = 0xD4, 0xD8, 0x78
+MOVER_DOOR_ID = 0x2C
+REQUEST_Z_TOLERANCE = 0x70    # the goal-reached Z check (detailedactorpathhandler.cpp, the "goal Z difference" warning)
+# ---- end task 1 ----
 CELL_STATES = {0: 'not loaded', 1: 'not loaded', 2: 'loading', 3: 'loading', 4: 'loading', 5: 'attaching',
                6: 'attached'}
 SETTING_GRIDS, SETTING_INTERIOR_BUFFER, SETTING_EXTERIOR_BUFFER = 0x011C63CC, 0x011C3E38, 0x011C3C90
@@ -637,7 +648,7 @@ class EngineAITools:
             out['mover'] = None
             out['why'] = ['The actor has no mover (not loaded in high or middle process).']
             out['uses'] = uses
-            return out
+            return {'verdict': out['why'][0], 'reason': None, **out}
         m = self.live.reads([(mover, 0x88)])[0]
         if m is None:
             raise LiveError('UNREADABLE', 'Cannot read the actor mover at 0x%08X' % mover)
@@ -670,6 +681,20 @@ class EngineAITools:
                               'destination': dest, 'allowIncompletePath': bool(r[0x9B]), 'cantOpenDoors': bool(r[0x98]),
                               'canUseDoors': bool(r[0xA2]), 'ignoreLocks': bool(r[0xA4]),
                               'pathingRadius': _r(struct.unpack_from('<f', r, 0x8C)[0], 1)}
+            # task 1 (R7): the request type and the goal Z tolerance
+            rtype = REQUEST_TYPES.get(out['request']['class'] or '')
+            out['request']['type'] = {'number': rtype[0], 'name': rtype[1]} if rtype else None
+            ztol = _r(struct.unpack_from('<f', r, REQUEST_Z_TOLERANCE)[0], 1)
+            out['request']['goalZTolerance'] = ztol
+            if (failed or mstate == 7) and dest['position'] is not None and ztol is not None:
+                apos = self.live.reads([(p + 0x30, 12)])[0]
+                if apos:
+                    dz = dest['position']['z'] - struct.unpack('<3f', apos)[2]
+                    out['request']['goalZDifference'] = _r(dz, 1)
+                    if abs(dz) > ztol:
+                        why.append('The goal is %.0f units %s the actor, more than the Z tolerance %.0f: likely failure '
+                                   'code 2 (the engine warns "failed pathing due to goal Z difference"; fnv_warnings '
+                                   'preset=pathing).' % (abs(dz), 'above' if dz > 0 else 'below', ztol))
             for lo in (origin, dest):
                 lo.pop('triangle')  # the request keeps unresolved copies; the path builder resolves its own
             for label, lo in (('start', origin), ('goal', dest)):
@@ -698,6 +723,24 @@ class EngineAITools:
                 out['handler'] = {'class': hcls, 'state': PATH_STATES.get(pstate, pstate),
                                   'avoidance': AVOID_STATES.get(avoid, avoid), 'blocked': bool(hr[0xDE]),
                                   'rotating': bool(hr[0xDC]), 'pathPointIndex': struct.unpack_from('<I', hr, 0x64)[0]}
+                # task 1 (R7): door state, the door it activated or wants, and the avoidance detect value
+                dstate = struct.unpack_from('<i', hr, HANDLER_DOOR_STATE)[0]
+                dptr = struct.unpack_from('<I', hr, HANDLER_DOOR)[0]
+                want = struct.unpack_from('<I', m, MOVER_DOOR_ID)[0]
+                detect = _r(struct.unpack_from('<f', hr, HANDLER_AVOID_DETECT)[0], 3)
+                out['handler']['door'] = {'state': DOOR_STATES.get(dstate, dstate),
+                                          'door': self._describe([dptr]).get(dptr) if dptr else None,
+                                          'wantedDoor': '%08X' % want if want else None}
+                out['handler']['avoidDetect'] = detect
+                if dstate == 2:
+                    why.append('The actor tried to open a door and Activate refused it (locked or unusable): run '
+                               'fnv_pathing action=door ref=%s.' % ('%08X' % want if want else '<the door>'))
+                elif dstate == 1:
+                    why.append('Waiting for a door it opened to finish opening.')
+                if avoid == 2:
+                    why.append('Avoidance is waiting for another actor to move out of the way.')
+                elif avoid == 3:
+                    why.append('Avoidance is building a new path around another actor.')
                 if hr[0xDE]:
                     why.append('Movement is blocked (static avoidance).')
                 if avoid == 5:
@@ -713,8 +756,10 @@ class EngineAITools:
         if not why:
             why.append('No pathing problem is visible.')
         out['why'] = why
-        out['uses'] = uses
-        return out
+        out['failureCode'] = None       # task 1 (R7): not stored by the engine (HandlePathResult 0x009DC5E0 only)
+        out['uses'] = uses + ['DetailedActorPathHandler door state +0xD4, door +0xD8, detect +0x78; request Z '
+                              'tolerance +0x70 (decomp, live pending)']
+        return {'verdict': why[0], 'reason': ' '.join(why[1:]) or None, **out}
 
     # ================================================================== fnv_raycast
     def raycast(self, start=None, end=None, from_ref=None, to_ref=None, layer='line_of_sight'):
@@ -775,11 +820,14 @@ class EngineAITools:
         return out
 
     GROUND_RAY_UP = 8000.0        # the ray starts this far above z
+    # ground_at with z: start this far above it, under an interior's ceiling (from 8000 up the ray met the saloon
+    # ceiling, 3713 over a 3456 floor; live check 2026-11-30)
+    GROUND_RAY_FROM_Z = 100.0
     GROUND_RAY_LENGTH = 30000.0
     PLAYER_RADIUS = 48.0          # the player's capsule column, around its (x, y) ...
     PLAYER_HEIGHT = 200.0         # ... and up from its feet
 
-    def ground_height(self, x, y, z=None, rays=None, player=None):
+    def ground_height(self, x, y, z=None, rays=None, player=None, up=None):
         """The height of the ground at (x, y): a pick ray straight down. A hit that names no reference is the
         landscape (terrainHeight); a hit on an object gives groundHeight and the object's reference instead.
 
@@ -804,7 +852,7 @@ class EngineAITools:
                 player = (self.live.u32s([PLAYER_SINGLETON])[0], (p['x'], p['y'], p['z']))
             except Exception:  # noqa: BLE001 - without the player nothing is passed through
                 player = None
-        top = float(z) + self.GROUND_RAY_UP
+        top = float(z) + (self.GROUND_RAY_UP if up is None else float(up))
         bottom = top - self.GROUND_RAY_LENGTH
         passed = False
         for _ in range(4):
