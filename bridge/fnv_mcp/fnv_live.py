@@ -61,6 +61,16 @@ UNDO_LOCK_TIMEOUT = 30.0     # an undo waits this long for the journal lock (see
 PLAYER_FORM_ID = '00000014'     # the player reference (PlayerREF)
 
 
+def decode_lock(data):
+    """LockExtraData (decomp extradataobjects.h): base level u8 at +0 (+1..+3 padding, not cleared), TESKey* at +4,
+    flags u8 at +8 (1 locked, 4 leveled lock: LockExtraData::GetLevel 0x00430A10 adds the level scaled by
+    fLeveledLockMult, capped at 99). Live 2026-11-30: the level was read as u32 and gave 301773312 (0x11FCB200) for a
+    level-0 door."""
+    flags = data[8]
+    return {'level': data[0], 'keyPtr': struct.unpack_from('<I', data, 4)[0], 'flags': flags,
+            'locked': bool(flags & 1), 'leveled': bool(flags & 4)}
+
+
 class LiveService:
     def __init__(self, project):
         self.project = project
@@ -776,8 +786,9 @@ class LiveService:
             if e['type'] == 0x2A and e.get('lockData') not in (None, '0x00000000'):
                 lock = self.reads([(int(e['lockData'], 16), 12)])[0]
                 if lock:
-                    level, key, flags = struct.unpack('<IIB', lock[:9])
-                    e['lock'] = {'level': level, 'key': (self.form_ids([key])[0] or {}).get('formId'), 'flags': flags}
+                    e['lock'] = decode_lock(lock)
+                    key = e['lock'].pop('keyPtr')
+                    e['lock']['key'] = (self.form_ids([key])[0] or {}).get('formId') if key else None
         return {'formId': r['formId'], 'entries': entries,
                 'uses': ['BaseExtraList/BSExtraData layout (decomp, checked)', 'xNVSE ExtraDataType names and fields']}
 

@@ -116,5 +116,21 @@ class ScriptsCompileLayoutTests(unittest.TestCase):
         self.assertIn('builder verification failed', out['scripts']['TestScript']['reason'])
 
 
+class LockDecodeTests(unittest.TestCase):
+    """Bug 3: fnv_extra_data read the lock level as u32 and gave 301773312 for the saloon door 0010901D, whose
+    GetLockLevel is 0. LockExtraData's level is a byte at +0; bytes 1 to 3 are padding the engine never clears."""
+
+    def test_the_level_is_the_first_byte(self):
+        from fnv_mcp.fnv_live import decode_lock
+        raw = bytes.fromhex('00b2fc11') + bytes.fromhex('00000000') + bytes([1, 0x55, 0x66, 0x77])
+        self.assertEqual(decode_lock(raw), {'level': 0, 'keyPtr': 0, 'flags': 1, 'locked': True, 'leveled': False})
+
+    def test_level_key_and_leveled_flag(self):
+        from fnv_mcp.fnv_live import decode_lock
+        raw = bytes([50, 0xAA, 0xBB, 0xCC]) + (0x12345678).to_bytes(4, 'little') + bytes([5, 0, 0, 0])
+        self.assertEqual(decode_lock(raw), {'level': 50, 'keyPtr': 0x12345678, 'flags': 5, 'locked': True,
+                                            'leveled': True})
+
+
 if __name__ == '__main__':
     unittest.main()
