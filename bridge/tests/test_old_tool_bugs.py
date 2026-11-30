@@ -165,5 +165,32 @@ class RunScriptOnceTests(unittest.TestCase):
         self.assertEqual(out['substitutedEditorIds'], {'Stimpak': '00015169'})
 
 
+class ActorAiLifeStateTests(unittest.TestCase):
+    """Bug 2: fnv_actor_ai said dead for a living, resurrected Doc (live check 6). Not reproduced on 2026-11-30:
+    dead (GetDead = Actor::IsDead(true) 0x008844F0, life state 1 or 2) followed kill and resurrect exactly, with
+    Actor+0x108 at 0, 2 and 0. state now also gives the raw life state, so dying (1) is told apart from dead (2)."""
+
+    def state(self, life, dead):
+        from fnv_mcp.fnv_facts import FACTS
+        from fnv_mcp.fnv_live import LiveService
+        ptr = 0x4E035780
+        values = [None] * 20
+        values[7] = dead
+        memory = {ptr + FACTS['MobileObject.baseProcess']['offset']: 0,
+                  ptr + FACTS['Actor.lifeState']['offset']: life}
+        fake = SimpleNamespace(in_game=lambda: None,
+                               resolve=lambda ref: {'formId': '00104C0F', 'ptr': ptr, 'expr': '00104C0F'},
+                               values=lambda exprs, ref=0: values,
+                               u32s=lambda addresses: [memory.get(a) for a in addresses])
+        return LiveService.actor_ai(fake, '00104C0F')['state']
+
+    def test_life_state_names(self):
+        self.assertEqual((self.state(0, 0)['dead'], self.state(0, 0)['lifeState']), (False, 'alive'))
+        self.assertEqual((self.state(1, 1)['dead'], self.state(1, 1)['lifeState']), (True, 'dying'))
+        self.assertEqual(self.state(2, 1)['lifeState'], 'dead')
+        self.assertEqual(self.state(4, 0)['lifeState'], 'reanimate')
+        self.assertEqual(self.state(99, 0)['lifeState'], 99)
+
+
 if __name__ == '__main__':
     unittest.main()

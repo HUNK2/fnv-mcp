@@ -825,16 +825,20 @@ class LiveService:
                  'GetPlayerTeammate', 'GetIsCreature', 'GetAV Aggression', 'GetAV Confidence', 'GetAV Assistance',
                  'GetAV Responsibility', 'GetAV Mood']
         v = self.values(exprs, r['ptr'])
-        process = self.u32s([r['ptr'] + FACTS['MobileObject.baseProcess']['offset']])[0]
+        process, life = self.u32s([r['ptr'] + FACTS['MobileObject.baseProcess']['offset'],
+                                   r['ptr'] + FACTS['Actor.lifeState']['offset']])
         level = self.u32s([process + FACTS['BaseProcess.processType']['offset']])[0] if process else None
         package = v[2]
+        from .fnv_saves_cells import LIFE_STATES
         return {'formId': r['formId'], 'package': {'formId': package, 'type': v[0], 'procedure': v[1]},
                 'processLevel': {0: 'high', 1: 'middle_high', 2: 'middle_low', 3: 'low'}.get(level, level),
                 'processPtr': '0x%08X' % process if process else None,
                 'combat': {'inCombat': bool(v[3]), 'target': v[4]},
                 'detection': {'detectsPlayer': bool(v[5]), 'detectedByPlayer': bool(v[6])},
-                'state': {'dead': bool(v[7]), 'unconscious': bool(v[8]), 'sitting': v[9], 'sleeping': v[10],
-                          'knocked': v[11], 'restrained': bool(v[12]), 'teammate': bool(v[13]), 'creature': bool(v[14])},
+                # dead is GetDead: Actor::IsDead(true) 0x008844F0, life state 1 (dying) or 2 (dead); lifeState is
+                # the raw Actor+0x108, so a dying, reanimating or essential-unconscious actor is told apart.
+                'state': {'dead': bool(v[7]), 'lifeState': LIFE_STATES.get(life, life), 'unconscious': bool(v[8]),
+                          'sitting': v[9], 'sleeping': v[10], 'knocked': v[11], 'restrained': bool(v[12]), 'teammate': bool(v[13]), 'creature': bool(v[14])},
                 'aiValues': dict(zip(['Aggression', 'Confidence', 'Assistance', 'Responsibility', 'Mood'], v[15:20])),
                 'uses': ['vanilla/xNVSE AI functions (GetCurrentAIPackage, GetCurrentAIProcedure, GetCurrentPackage)',
                          'MobileObject.m_pBaseProcess, BaseProcess.m_eProcessType (decomp, checked)']}
