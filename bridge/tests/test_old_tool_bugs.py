@@ -132,5 +132,38 @@ class LockDecodeTests(unittest.TestCase):
                                             'leveled': True})
 
 
+class RunScriptOnceTests(unittest.TestCase):
+    """Bug 1: fnv_run_script ran a script a second time (EditorIDs replaced by form ids) whenever the first run
+    came back ok=false. The companion's eval says ok=false also when the script ran and then logged a script error
+    (op_eval: called && no new script errors), so every effect happened twice (live 2026-11-30: two placed
+    stimpaks). Only a compile failure, where nothing ran, is retried."""
+
+    def run_with(self, first):
+        from fakes import FakeLive
+        with FakeLive() as fake:
+            sent = []
+
+            def send(text, ref=0, timeout=None):
+                sent.append(text)
+                return first if len(sent) == 1 else {'ok': True, 'called': True, 'result': {'type': 'none'}}
+            fake.live.link.eval = fake.live.link.run = send
+            fake.live.substitute_editor_ids = lambda text: (text.replace('Stimpak', '00015169'),
+                                                            {'Stimpak': '00015169'})
+            out = fake.live.run_script('player.PlaceAtMe Stimpak 1')
+        return sent, out
+
+    def test_a_script_that_ran_with_a_script_error_is_not_run_again(self):
+        sent, out = self.run_with({'ok': False, 'called': True, 'scriptErrors': 1, 'result': {'type': 'none'}})
+        self.assertEqual(sent, ['player.PlaceAtMe Stimpak 1'])
+        self.assertFalse(out['ok'])
+        self.assertIsNone(out['substitutedEditorIds'])
+
+    def test_a_compile_failure_is_retried_with_form_ids(self):
+        sent, out = self.run_with({'ok': False, 'error': 'compile_failed', 'output': ''})
+        self.assertEqual(sent, ['player.PlaceAtMe Stimpak 1', 'player.PlaceAtMe 00015169 1'])
+        self.assertTrue(out['ok'])
+        self.assertEqual(out['substitutedEditorIds'], {'Stimpak': '00015169'})
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1137,9 +1137,12 @@ class LiveService:
                 text = 'Begin Function { }\n%s\nEnd' % text
             result = self.link.run(text, r['ptr'] if r else 0)
         substituted = {}
-        if result.get('error') == 'compile_failed' or not result.get('ok'):
+        if result.get('error') == 'compile_failed':
             # The running game keeps few EditorIDs, so its compiler cannot resolve most base forms by name:
-            # retry with the EditorIDs it does not know replaced by their runtime form ids.
+            # retry with the EditorIDs it does not know replaced by their runtime form ids. Only when the compile
+            # failed: ok=false also means the script ran and then logged a script error (or CallFunction returned
+            # false), and running it again doubled every effect (live 2026-11-30: two placed stimpaks, two
+            # AddActiveEffect calls per effect).
             retry, substituted = self.substitute_editor_ids(text)
             if substituted:
                 result = self.link.eval(retry, r['ptr'] if r else 0) if single else self.link.run(retry, r['ptr'] if r else 0)
