@@ -2,7 +2,8 @@
 
 fnv_render   toggle: the console toggles that still do something in retail (research/camera-render.md 6), run through
              their own commands, with the engine flag read before and after where its address is known.
-             imagespace: apply or remove an image-space modifier (imod / rimod). shaders: RefreshShaders.
+             imagespace: apply or remove an image-space modifier (imod / rimod). shaders: refused
+             (UNSAFE_IN_RETAIL): RefreshShaders crashes retail, see SHADERS_UNSAFE.
              lights: the scene lights of the world's shadow scene node (0x011F91C8 [0]) found by their RTTI class, with
              world position; which reach a reference by distance.
 fnv_overlay  text: words drawn on screen by the engine's debug text layer (DebugText::Print 0x00A0F8B0 on the
@@ -15,6 +16,16 @@ import re
 import struct
 
 from .fnv_conv import ConvError, verdict
+
+# RefreshShaders (BSShaderManager_ReloadShaders 0x00B557D0) crashes retail 1.4.0.525 every time (reproduced twice
+# 2026-11-28, once with no fnv_native modules): once start-up is done the shader package pointer 0x011F9498 is NULL
+# and retail has no .hlsl sources or loose shader cache, so the rebuilt passes get null shaders; about a frame later
+# C0000005 in SetFromGlobalManager 0x00BE1F90 < SetShaderPass 0x00B99390 < BatchRenderer. Never send it.
+SHADERS_UNSAFE = ('RefreshShaders crashes retail Fallout: New Vegas (an access violation in the renderer about a '
+                  'frame later): after start-up the game has no shader package loaded and no shader sources to '
+                  'rebuild from, so the reloaded passes get no shaders. Nothing was sent to the game. Shader '
+                  'packages are read once at start-up: to use a changed one, restart the game (fnv_game '
+                  'restart).')
 
 TOGGLES = {
     # name: (console command, flag address or None, what it shows)
@@ -133,11 +144,8 @@ class RenderTools:
                        '0x005299A0, Stop 0x00529C90).', output=out.get('output'))
 
     def shaders(self):
-        self.live.in_game()
-        out = self.live.console('RefreshShaders')
-        return verdict('RefreshShaders %s' % ('accepted' if out.get('accepted') else 'refused'),
-                       'BSShaderManager_ReloadShaders 0x00B557D0 through its console command.',
-                       output=out.get('output'))
+        """Refused: RefreshShaders crashes retail. Nothing is sent to the game."""
+        raise ConvError('UNSAFE_IN_RETAIL', SHADERS_UNSAFE)
 
     def lights(self, ref=None, limit=64):
         """Scene lights of the world's shadow scene node: each list item whose RTTI class is a light (or a scene light
