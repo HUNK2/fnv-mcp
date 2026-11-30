@@ -5,6 +5,14 @@
 The first version of the fork, and its first public beta. It is tested on one PC (Windows 11, the Steam game, with
 Mod Organizer 2 and without). The entries below this one are geck-mcp-nv's own history, by 2Shay.
 
+- **Five older-tool bugs from the 2026-11-30 live checks:** `fnv_run_script` no longer runs a script a second
+  time when it ran and logged a script error (it retries with form ids only when the compile failed);
+  `fnv_extra_data` reads the lock level as the byte it is (a level-0 door showed 301773312) and adds `locked` and
+  `leveled`; `fnv_test_save delete` also removes the save's baseline and `.bak` copies; `fnv_scripts_compile`
+  shows the cached and new variable order with a Next line when a reordered script is not cached, and
+  `accept_layout_change` caches it; `fnv_actor_ai` state adds `lifeState` (the "dead" report was not reproduced:
+  `dead` is the engine's GetDead, true while dying or dead). Console `equipitem` acts once: the two
+  AddActiveEffect calls per effect are the stimpak's own effect list.
 - **41 new actions on existing tools (2026-11-30):** from a survey of the decompilation; the tool count is
   unchanged. NPC pathing (`fnv_pathing` navmesh, route, goto, obstacles, record), rendering and visibility
   (`fnv_render` sky, imagespace_state, lighting and the navmesh, pathing and obstacle toggles; `fnv_visibility`),
