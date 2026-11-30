@@ -61,6 +61,16 @@ UNDO_LOCK_TIMEOUT = 30.0     # an undo waits this long for the journal lock (see
 PLAYER_FORM_ID = '00000014'     # the player reference (PlayerREF)
 
 
+def decode_lock(data):
+    """LockExtraData (decomp extradataobjects.h): base level u8 at +0 (+1..+3 padding, not cleared), TESKey* at +4,
+    flags u8 at +8 (1 locked, 4 leveled lock: LockExtraData::GetLevel 0x00430A10 adds the level scaled by
+    fLeveledLockMult, capped at 99). Live 2026-11-30: the level was read as u32 and gave 301773312 (0x11FCB200) for a
+    level-0 door."""
+    flags = data[8]
+    return {'level': data[0], 'keyPtr': struct.unpack_from('<I', data, 4)[0], 'flags': flags,
+            'locked': bool(flags & 1), 'leveled': bool(flags & 4)}
+
+
 class LiveService:
     def __init__(self, project):
         self.project = project
@@ -776,8 +786,9 @@ class LiveService:
             if e['type'] == 0x2A and e.get('lockData') not in (None, '0x00000000'):
                 lock = self.reads([(int(e['lockData'], 16), 12)])[0]
                 if lock:
-                    level, key, flags = struct.unpack('<IIB', lock[:9])
-                    e['lock'] = {'level': level, 'key': (self.form_ids([key])[0] or {}).get('formId'), 'flags': flags}
+                    e['lock'] = decode_lock(lock)
+                    key = e['lock'].pop('keyPtr')
+                    e['lock']['key'] = (self.form_ids([key])[0] or {}).get('formId') if key else None
         return {'formId': r['formId'], 'entries': entries,
                 'uses': ['BaseExtraList/BSExtraData layout (decomp, checked)', 'xNVSE ExtraDataType names and fields']}
 
@@ -873,16 +884,20 @@ class LiveService:
                  'GetPlayerTeammate', 'GetIsCreature', 'GetAV Aggression', 'GetAV Confidence', 'GetAV Assistance',
                  'GetAV Responsibility', 'GetAV Mood']
         v = self.values(exprs, r['ptr'])
-        process = self.u32s([r['ptr'] + FACTS['MobileObject.baseProcess']['offset']])[0]
+        process, life = self.u32s([r['ptr'] + FACTS['MobileObject.baseProcess']['offset'],
+                                   r['ptr'] + FACTS['Actor.lifeState']['offset']])
         level = self.u32s([process + FACTS['BaseProcess.processType']['offset']])[0] if process else None
         package = v[2]
+        from .fnv_saves_cells import LIFE_STATES
         return {'formId': r['formId'], 'package': {'formId': package, 'type': v[0], 'procedure': v[1]},
                 'processLevel': {0: 'high', 1: 'middle_high', 2: 'middle_low', 3: 'low'}.get(level, level),
                 'processPtr': '0x%08X' % process if process else None,
                 'combat': {'inCombat': bool(v[3]), 'target': v[4]},
                 'detection': {'detectsPlayer': bool(v[5]), 'detectedByPlayer': bool(v[6])},
-                'state': {'dead': bool(v[7]), 'unconscious': bool(v[8]), 'sitting': v[9], 'sleeping': v[10],
-                          'knocked': v[11], 'restrained': bool(v[12]), 'teammate': bool(v[13]), 'creature': bool(v[14])},
+                # dead is GetDead: Actor::IsDead(true) 0x008844F0, life state 1 (dying) or 2 (dead); lifeState is
+                # the raw Actor+0x108, so a dying, reanimating or essential-unconscious actor is told apart.
+                'state': {'dead': bool(v[7]), 'lifeState': LIFE_STATES.get(life, life), 'unconscious': bool(v[8]),
+                          'sitting': v[9], 'sleeping': v[10], 'knocked': v[11], 'restrained': bool(v[12]), 'teammate': bool(v[13]), 'creature': bool(v[14])},
                 'aiValues': dict(zip(['Aggression', 'Confidence', 'Assistance', 'Responsibility', 'Mood'], v[15:20])),
                 'uses': ['vanilla/xNVSE AI functions (GetCurrentAIPackage, GetCurrentAIProcedure, GetCurrentPackage)',
                          'MobileObject.m_pBaseProcess, BaseProcess.m_eProcessType (decomp, checked)']}
@@ -1185,9 +1200,12 @@ class LiveService:
                 text = 'Begin Function { }\n%s\nEnd' % text
             result = self.link.run(text, r['ptr'] if r else 0)
         substituted = {}
-        if result.get('error') == 'compile_failed' or not result.get('ok'):
+        if result.get('error') == 'compile_failed':
             # The running game keeps few EditorIDs, so its compiler cannot resolve most base forms by name:
-            # retry with the EditorIDs it does not know replaced by their runtime form ids.
+            # retry with the EditorIDs it does not know replaced by their runtime form ids. Only when the compile
+            # failed: ok=false also means the script ran and then logged a script error (or CallFunction returned
+            # false), and running it again doubled every effect (live 2026-11-30: two placed stimpaks, two
+            # AddActiveEffect calls per effect).
             retry, substituted = self.substitute_editor_ids(text)
             if substituted:
                 result = self.link.eval(retry, r['ptr'] if r else 0) if single else self.link.run(retry, r['ptr'] if r else 0)

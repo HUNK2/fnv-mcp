@@ -1338,12 +1338,14 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         return await invoke('fnv_script_hot_swap', lambda: data.hot_swap(script, source, force), 'act')
 
     @server.tool(annotations=control)
-    async def fnv_scripts_compile(only: list[Annotated[str, Field(max_length=128)]] | None = None) -> result_type:
+    async def fnv_scripts_compile(only: list[Annotated[str, Field(max_length=128)]] | None = None,
+                                  accept_layout_change: bool = False) -> result_type:
         """Compile the project spec's scripts with the running game's compiler and store them in the builder's
         compiled-script cache, so fnv_spec build emits compiled scripts without GECK. The last build must be
         installed and loaded (its forms must exist). Each entry is checked with the builder's verification and
         records an in-game provenance. Scripts with Quest.variable references cannot be compiled in game."""
-        return await invoke('fnv_scripts_compile', lambda: data.compile_spec_scripts(only), 'control')
+        return await invoke('fnv_scripts_compile', lambda: data.compile_spec_scripts(only, accept_layout_change),
+                            'control')
 
     # ------------------------------------------------------------------ P1 completion
 

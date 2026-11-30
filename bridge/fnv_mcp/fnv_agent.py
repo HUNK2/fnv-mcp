@@ -615,8 +615,12 @@ class AgentTools:
         full = TEST_SAVE_PREFIX + name
         path = saves / (full + '.fos')
         if action == 'delete':
+            # The save, its xNVSE co-save, the .bak copies the game keeps when a save is overwritten, and the
+            # variable-table baseline fnv_test_save save recorded (live 2026-11-30: delete left the last two behind).
+            from .fnv_save_check import baseline_path
             removed = []
-            for p in (path, saves / (full + '.nvse')):
+            for p in (path, saves / (full + '.nvse'), saves / (full + '.fos.bak'), saves / (full + '.nvse.bak'),
+                      baseline_path(self.live.project.state_dir, path)):
                 if p.exists():
                     p.unlink()
                     removed.append(p.name)

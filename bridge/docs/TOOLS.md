@@ -266,6 +266,7 @@ Compile the project spec's scripts with the running game's compiler and store th
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
 | `only` | string[] | each: up to 128 characters |  | Only compile these scripts of the project spec, by EditorID. Omitted compiles all of them. |
+| `accept_layout_change` | boolean |  | `false` | Cache a reordered layout too. |
 
 Example:
 
