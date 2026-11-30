@@ -257,12 +257,12 @@ Example:
 
 **Kind:** control · **Toolset:** game
 
-Compile the project spec's scripts with the running game's compiler and store them in the builder's compiled-script cache, so fnv_spec build emits compiled scripts without GECK. The last build must be installed and loaded (its forms must exist). Each entry is checked with the builder's verification and records an in-game provenance. Scripts with Quest.variable references cannot be compiled in game. A script whose variables were inserted, removed or reordered since its cached compile is not cached (saves restore variables by index); its result shows both orders and a Next line, and accept_layout_change caches it.
+Compile the project spec's scripts with the running game's compiler and store them in the builder's compiled-script cache, so fnv_spec build emits compiled scripts without GECK. The last build must be installed and loaded (its forms must exist). Each entry is checked with the builder's verification and records an in-game provenance. Scripts with Quest.variable references cannot be compiled in game.
 
 | Parameter | Type | Allowed | Default | What it is |
 | --- | --- | --- | --- | --- |
 | `only` | string[] | each: up to 128 characters |  | Only compile these scripts of the project spec, by EditorID. Omitted compiles all of them. |
-| `accept_layout_change` | boolean |  | `false` | Cache a script whose variables were inserted, removed or reordered since its cached compile. Saves made with the old order then give their values to other variables. Default false. |
+| `accept_layout_change` | boolean |  | `false` | Cache a reordered layout too. |
 
 Example:
 

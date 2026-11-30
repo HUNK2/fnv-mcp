@@ -731,9 +731,7 @@ PARAM_DOCS: dict[str, dict[str, str]] = {'fnv_actor_control': {'action': 'What t
                       'limit': 'Maximum statements returned per read, 1 to 4096. Default 200.'},
  'fnv_scripts_compile': {'only': 'Only compile these scripts of the project spec, by EditorID. Omitted compiles all of '
                                  'them.',
-                         'accept_layout_change': 'Cache a script whose variables were inserted, removed or reordered '
-                                                 'since its cached compile. Saves made with the old order then give '
-                                                 'their values to other variables. Default false.'},
+                         'accept_layout_change': 'Cache a reordered layout too.'},
  'fnv_session': {'action': 'start readies the game and opens a session, mark records a named point, end reverts the '
                            "session's changes and reports, status shows the session cheaply.",
                  'label': 'For action=mark: the name of the point that fnv_health and the warning log report from.',

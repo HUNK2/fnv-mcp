@@ -1342,9 +1342,7 @@ def register(server, project, annotations, result_type, maintain=False, offline=
         """Compile the project spec's scripts with the running game's compiler and store them in the builder's
         compiled-script cache, so fnv_spec build emits compiled scripts without GECK. The last build must be
         installed and loaded (its forms must exist). Each entry is checked with the builder's verification and
-        records an in-game provenance. Scripts with Quest.variable references cannot be compiled in game. A script
-        whose variables were inserted, removed or reordered since its cached compile is not cached (saves restore
-        variables by index); its result shows both orders and a Next line, and accept_layout_change caches it."""
+        records an in-game provenance. Scripts with Quest.variable references cannot be compiled in game."""
         return await invoke('fnv_scripts_compile', lambda: data.compile_spec_scripts(only, accept_layout_change),
                             'control')
 
